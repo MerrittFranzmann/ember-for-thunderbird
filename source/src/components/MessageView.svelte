@@ -93,7 +93,8 @@
     let active = true;
     const first = perf.span("spark.message-body");
     const all = perf.span("spark.message-load");
-    const show = (body: LoadedMessage) => { first(); if (active && loaded !== body) loaded = body; };
+    // A load that worked clears an earlier failure (collapsed and opened again after a timeout).
+    const show = (body: LoadedMessage) => { first(); if (!active) return; loadError = null; if (loaded !== body) loaded = body; };
     loadMessage(api, id, show)
       .then((result) => { all(); show(result); })
       .catch((error) => { if (active) loadError = error?.message || String(error); });
@@ -119,7 +120,7 @@
 
   // Text paints first. Inline resources arrive independently and are reused on reopen.
   $effect(() => {
-    if (!loaded || !bodies?.html) return;
+    if (!loaded || !bodies?.html) { untrack(() => { if (imagesPending) imagesPending = false; }); return; }
     messageId;
     const message = untrack(() => msg); const html = bodies.html;
     const inline = loaded.atts.filter((attachment) => attachment.contentId && html.includes(attachment.contentId.replace(/^<|>$/g, "")));

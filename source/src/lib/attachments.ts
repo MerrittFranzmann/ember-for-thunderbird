@@ -54,14 +54,36 @@ export function isReceivedAttachmentMessage(m: MessageHeader, me: Set<string>, e
 /** MIME inline resources are reader content, not files in the library. */
 export function isFileAttachment(a: MessageAttachment): boolean {
   if (a.contentDisposition?.toLowerCase().startsWith("attachment")) return true;
+  // Apple Mail sends real files (PDFs, documents) as "inline" with a name: those are files too. Inline
+  // images stay out (signature logos, pictures in the text), and so do invitations.
+  if (a.name && a.contentType && !/^(image|text\/calendar|application\/ics)/i.test(a.contentType)) return true;
   return !a.contentId && !a.contentDisposition?.toLowerCase().startsWith("inline");
+}
+
+const COPY_RANK: Record<string, number> = { inbox: 0, sent: 1, drafts: 1, archives: 2 };
+const copyRank = (m: MessageHeader) => { for (const use of m.folder?.specialUse || []) if (use in COPY_RANK) return COPY_RANK[use]; return 3; };
+
+/** One of each file: Gmail keeps an email in Inbox, All Mail, Starred and Important, and its files were
+ *  listed once per copy. Keeps the Inbox copy, else Sent, else All Mail. */
+export function oneCopyEach(items: ReceivedAttachment[]): ReceivedAttachment[] {
+  const out: ReceivedAttachment[] = [];
+  const at = new Map<string, number>();
+  for (const item of items) {
+    const mid = (item.message.headerMessageId || "").replace(/^<|>$/g, "").toLowerCase();
+    if (!mid) { out.push(item); continue; }
+    const key = `${mid}|${item.attachment.partName}`;
+    const i = at.get(key);
+    if (i === undefined) { at.set(key, out.length); out.push(item); }
+    else if (copyRank(item.message) < copyRank(out[i].message)) out[i] = item;
+  }
+  return out;
 }
 
 export function filterAttachments(items: ReceivedAttachment[], options: { approvedOnly: boolean; domains: string[]; query: string; type?: FileKind | "all"; now?: Date }): ReceivedAttachment[] {
   const allowed = new Set(options.domains.map(normalizeDomain).filter(Boolean));
   const q = options.query.trim().toLowerCase();
   const now = options.now ?? new Date();
-  return items.filter(({ message: m, attachment: a, domain }) => {
+  return oneCopyEach(items).filter(({ message: m, attachment: a, domain }) => {
     const date = +new Date(m.date);
     if (date < +attachmentCutoff(now) || date > +now) return false;
     if (options.approvedOnly && !allowed.has(domain)) return false;

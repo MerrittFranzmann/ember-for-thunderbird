@@ -72,8 +72,11 @@ export class FollowUpService {
     }
     // Saved last: a reminder cancelled meanwhile stays cancelled.
     const current = await this.all();
-    for (const mid of Object.keys(list)) if (current[mid]) current[mid] = list[mid];
-    for (const f of open) if (!list[f.mid]) delete current[f.mid];
+    // Only the ones checked here: another check may have changed the rest meanwhile.
+    for (const f of open) {
+      if (!list[f.mid]) delete current[f.mid];
+      else if (current[f.mid]) current[f.mid] = list[f.mid];
+    }
     await this.save(current);
   }
 

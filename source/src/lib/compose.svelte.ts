@@ -27,6 +27,7 @@ import { closeComposeTab, openComposeTab, sendThreaded, windowFree } from "./del
 import { attachmentWarnings, type ThreadFile } from "./attachment-promises";
 import { OutboxStore } from "./outbox-store";
 import { queueId, sendTimeText, type QueuedEmail } from "./outbox";
+import { inlineImage } from "./inline-images";
 
 export type ComposeMode = "new" | "reply" | "replyAll" | "forward" | "draft";
 
@@ -113,6 +114,8 @@ class Composer {
   private outboxStore = new OutboxStore(api);
   /** The Send later time chosen while "Before you send" is open. */
   pendingAt = $state<number | undefined>(undefined);
+  /** Inline (cid:) images of the quoted/forwarded email being turned into data: URLs; sending waits for it. */
+  private quoteImages: Promise<void> = Promise.resolve();
   /** The live editor HTML is read through this getter, set by the Composer component. */
   getEditorHtml: () => string = () => this.draft?.html || "";
 
@@ -211,6 +214,26 @@ class Composer {
     return `<div class="moz-cite-prefix">On ${escapeHtml(when)}, ${who} wrote:<br></div><blockquote type="cite">${inner}</blockquote>`;
   }
 
+  /** The quote refers to the original's inline images by cid:, which only resolve inside the original email:
+   *  sent as is they arrive as broken images. They go in as data: URLs (Thunderbird embeds those on send). */
+  private inlineQuoteImages(id: MessageId, h: MessageHeader) {
+    const d = this.draft;
+    if (!d || !/\bcid:/i.test(d.quoteHtml)) { this.quoteImages = Promise.resolve(); return; }
+    this.quoteImages = (async () => {
+      const atts = await Promise.resolve(api.messages.listAttachments?.(id)).catch(() => []);
+      let html = d.quoteHtml;
+      for (const a of (atts || []) as any[]) {
+        const cid = String(a.contentId || "").replace(/^<|>$/g, "");
+        if (!cid || !html.includes(`cid:${cid}`)) continue;
+        try {
+          const url = await inlineImage(api, h, a);
+          html = html.split(`cid:${cid}`).join(url);
+        } catch { /* that image stays out */ }
+      }
+      if (this.draft === d && html !== d.quoteHtml) d.quoteHtml = html;
+    })().catch(() => {});
+  }
+
   async openReply(id: MessageId, all: boolean, insert: "availability" | null = null) {
     perf.record("composer.open", { kind: all ? "reply-all" : "reply" });
     this.afterOpen = insert;
@@ -255,6 +278,7 @@ class Composer {
         quoteHtml: this.quote(h, full, false),
         files: [],
       });
+      this.inlineQuoteImages(id, h);
     } catch (e: any) {
       store.toast({ text: `Couldn't open reply: ${e?.message || e}`, kind: "error" });
     }
@@ -278,6 +302,7 @@ class Composer {
         quoteHtml: this.quote(h, full, true),
         files: [],
       });
+      this.inlineQuoteImages(id, h);
       // From the local cache, so this doesn't delay opening.
       const files = await api.messages.listAttachments(id).catch(() => []);
       const forwarded = (files || []).filter(isFileAttachment).map((f: any) => ({ name: f.name || "attachment", size: f.size || 0 }));
@@ -592,6 +617,8 @@ class Composer {
         this.busy = "sending";
       }
       this.review = null;
+      await within(this.quoteImages, 15000, undefined);
+      if (!this.open || this.draft !== d) { this.busy = ""; return false; }
       const delay = (store.settings.undoSend || 0) * 1000;
       if (sendAt || delay) return await this.queue(d, sendAt ?? Date.now() + delay, sendAt ? "later" : "undo");
       const det = this.details(d);
@@ -619,7 +646,9 @@ class Composer {
 
   /** Into the outbox: the background sends it at `sendAt` (outbox-service.ts) unless it's taken back first. */
   private async queue(d: Draft, sendAt: number, kind: QueuedEmail["kind"]): Promise<boolean> {
-    const related = d.relatedId !== undefined ? { id: d.relatedId, mid: (await api.messages.get(d.relatedId).catch(() => null))?.headerMessageId } : undefined;
+    // Its Message-ID finds it again when it's sent (a second try: without it, a reply would go unthreaded).
+    const midOf = () => api.messages.get(d.relatedId!).then((m: any) => m?.headerMessageId as string | undefined, () => undefined);
+    const related = d.relatedId !== undefined ? { id: d.relatedId, mid: (await midOf()) ?? (await new Promise((r) => setTimeout(r, 300)), await midOf()) } : undefined;
     const email: QueuedEmail = {
       id: queueId(), sendAt, queuedAt: Date.now(), kind, state: "waiting",
       subject: d.subject, to: [...d.to, ...d.cc, ...d.bcc].map(fmtAddr), mode: d.mode, threaded: d.threaded, related,
@@ -694,6 +723,7 @@ class Composer {
     if (!d || this.busy) return false;
     this.busy = "saving";
     this.error = null;
+    await within(this.quoteImages, 15000, undefined);
     const det = this.details(d);
     let tab: any = null;
     try {

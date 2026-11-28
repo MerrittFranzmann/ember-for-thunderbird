@@ -2160,7 +2160,7 @@ export class Store {
     this.rev++;
     const startedAt = Date.now();
     try {
-      const result = await op(ids) as { failed?: MessageId[]; text?: string } | undefined;
+      const result = await op(ids) as { failed?: MessageId[]; text?: string; moved?: MessageId[] } | undefined;
       this.viewCache.markDirty();
       if (result?.failed?.length) {
         // Some (or all) didn't move: back in view, and said so. No Undo for a part that didn't happen.
@@ -2172,7 +2172,10 @@ export class Store {
       const n = convs.length;
       const undo = undoable ? this.pushUndo(label, async () => {
         if (beforeUndo) await beforeUndo(originals.map((o) => this.recentMoves.get(this.moveKey(o))?.header.id ?? o.id)).catch(() => {});
-        await this.undoMove(originals, startedAt);
+        // Only what the action moved (Mark as spam leaves your own replies where they are).
+        const moved = result?.moved ? new Set(result.moved) : null;
+        if (moved) for (const o of originals) if (!moved.has(o.id)) this.hidden.delete(o.id);
+        await this.undoMove(moved ? originals.filter((o) => moved.has(o.id)) : originals, startedAt);
       }) : undefined;
       this.toast({
         text: n === 1 ? label : `${label} · ${n} conversations`,
@@ -2408,6 +2411,7 @@ export class Store {
       }
       // No Spam folder on an account: marked junk, which keeps it out of the Inbox.
       for (const [folder, list] of byFolder) await api.messages.move(list, folder, env.hasUserAction ? { isUserAction: true } : undefined);
+      return { moved: [...byFolder.values()].flat() };
     }, true, "move to Spam", async (current) => {
       if (typeof api.sparkJunk?.classify === "function") await api.sparkJunk.classify(current, "unknown");
       else await Promise.all(current.map((id) => api.messages.update(id, { junk: false })));
@@ -2989,7 +2993,11 @@ export class Store {
   private unsubscribeInfo = new Map<string, { at: number; unsubscribe: Unsubscribe | null; bulk: boolean }>();
 
   /** Bulk senders with 5+ emails in 90 days (saved mail) you've opened at most 10% of. */
+  private ignoredRun = 0;
   async findIgnoredSenders() {
+    // Several runs can overlap (opening the view, after archive, undo): only the latest may publish, so a
+    // sender just kept doesn't come back from an older run.
+    const run = ++this.ignoredRun;
     this.ignoredPhase = "loading";
     try {
       // Not what was just archived (the cache hears of the move a moment later).
@@ -3013,10 +3021,14 @@ export class Store {
         const theirs = headers.filter((m) => emailOf(m.author).toLowerCase() === address).sort((a, b) => +new Date(b.date) - +new Date(a.date));
         if (theirs.length) done.push({ address, name: displayName(theirs[0].author) || address, total: theirs.length, opened: theirs.filter((m) => m.read).length, inInbox: theirs.filter((m) => roleOf(m.folder?.id) === "inbox").length, latest: theirs[0], subjects: [], since: theirs.filter((m) => +new Date(m.date) > at).length });
       }
-      this.ignored = out;
+      if (run !== this.ignoredRun) return;
+      // Kept meanwhile (while senders were being looked up): not listed.
+      const kept = new Set((this.settings.keptSenders || []).map((a: string) => a.toLowerCase()));
+      this.ignored = out.filter((sender) => !kept.has(sender.address));
       this.unsubscribedList = done;
       this.ignoredPhase = "done";
     } catch (error) {
+      if (run !== this.ignoredRun) return;
       perf.record("error", { text: `ignored senders: ${String((error as any)?.message || error)}`.slice(0, 300) });
       this.ignoredPhase = "error";
     }

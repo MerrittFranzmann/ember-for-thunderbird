@@ -42,6 +42,8 @@ export class TravelService {
     return headers.filter((m) => {
       const key = mid(m);
       if (!key || seen.has(key) || m.junk) return false;
+      // Older than what's kept (flagged mail of any age is saved): read again and forgotten again on every run.
+      if (Date.now() - +new Date(m.date) > KEEP_MS) return false;
       const answer = answers[key];
       if (answer && !(answer.src === "noai" && ai)) return false;
       if ((m.folder?.specialUse || []).some((r: string) => SKIP_ROLES.includes(r))) return false;

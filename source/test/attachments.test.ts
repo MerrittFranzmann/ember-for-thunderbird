@@ -3,7 +3,7 @@ import { attachmentCutoff, collectAttachments, excludedAttachmentFolders, filter
 import type { MessageAttachment, MessageHeader } from "../src/lib/types";
 
 const now = new Date("2026-10-26T15:00:00Z");
-const message = (p: Partial<MessageHeader> = {}): MessageHeader => ({ id: 1, date: now, author: "Ada <ada@example.org>", recipients: ["me@work.org"], ccList: [], bccList: [], subject: "Plan", headerMessageId: "one", size: 10, tags: [], flagged: false, folder: { id: "inbox", name: "Inbox", path: "/Inbox" }, ...p });
+const message = (p: Partial<MessageHeader> = {}): MessageHeader => ({ id: 1, date: now, author: "Ada <ada@example.org>", recipients: ["me@work.org"], ccList: [], bccList: [], subject: "Plan", headerMessageId: "one", size: 10, tags: [], flagged: false, folder: { id: "inbox", name: "Inbox", path: "/Inbox" }, ...p, ...(p.headerMessageId ? {} : { headerMessageId: `one${p.id ?? 1}` }) });
 const file = (p: Partial<MessageAttachment> = {}): MessageAttachment => ({ name: "plan.pdf", contentType: "application/pdf", partName: "1.2", size: 30, ...p });
 const item = (id: number, author = "Ada <ada@example.org>", p: Partial<MessageHeader> = {}): ReceivedAttachment => ({ key: `${id}:1.2`, message: message({ id, author, ...p }), attachment: file(), domain: senderDomain(author) || "" });
 
@@ -41,8 +41,12 @@ describe("received attachment scope", () => {
   });
   it("keeps text files and excludes inline resources", () => {
     expect(isFileAttachment(file({ name: "notes.txt", contentType: "text/plain" }))).toBe(true);
-    expect(isFileAttachment(file({ contentId: "logo" }))).toBe(false);
-    expect(isFileAttachment(file({ contentDisposition: "inline" }))).toBe(false);
+    expect(isFileAttachment(file({ contentId: "logo", name: "logo.png", contentType: "image/png" }))).toBe(false);
+    expect(isFileAttachment(file({ contentDisposition: "inline", name: "photo.jpg", contentType: "image/jpeg" }))).toBe(false);
+    expect(isFileAttachment(file({ contentDisposition: "inline", contentId: "x", name: "", contentType: "image/png" }))).toBe(false);
+    // Apple Mail's inline files are files.
+    expect(isFileAttachment(file({ contentDisposition: "inline", contentId: "pdf1" }))).toBe(true);
+    expect(isFileAttachment(file({ contentDisposition: "inline", name: "invite.ics", contentType: "text/calendar" }))).toBe(false);
   });
   it("searches filename, sender and subject and orders newest first", () => {
     const items = [item(1, "ada@example.org", { date: new Date(+now - 10) }), item(2), item(3, "other@work.org", { subject: "Budget" })];
@@ -63,7 +67,7 @@ describe("attachment collection", () => {
         await new Promise((r) => setTimeout(r, 1));
         running--;
         if (id === 2) throw new Error("Offline");
-        return [file(), file({ contentId: "inline" })];
+        return [file(), file({ contentId: "inline", name: "logo.png", contentType: "image/png" })];
       },
       onMessage: (m, files) => { expect(files).toHaveLength(1); done.push(m.id); },
       onError: (m) => failed.push(m.id),
@@ -81,5 +85,14 @@ describe("attachment collection", () => {
     });
     expect(calls).toBe(2);
     expect(delivered).toBe(0);
+  });
+});
+
+describe("Gmail label copies", () => {
+  it("lists each file once, from the Inbox copy", async () => {
+    const { oneCopyEach } = await import("../src/lib/attachments");
+    const file = (id: number, use: string) => ({ key: `${id}:1.2`, domain: "x.example", attachment: { partName: "1.2", name: "a.pdf", contentType: "application/pdf", size: 1 }, message: { id, headerMessageId: "<m1@x>", date: new Date(), author: "a@x.example", subject: "s", folder: { specialUse: [use] } } }) as any;
+    const out = oneCopyEach([file(1, "all"), file(2, "inbox"), file(3, "flagged")]);
+    expect(out.map((f) => f.message.id)).toEqual([2]);
   });
 });

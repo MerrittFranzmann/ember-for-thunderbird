@@ -122,7 +122,12 @@ export interface ReceivedLink {
 export function libraryLinks(records: { message: MessageHeader; links: FoundLink[] }[], domainOf: (author: string) => string): ReceivedLink[] {
   const byUrl = new Map<string, ReceivedLink>();
   const sorted = [...records].sort((a, b) => +new Date(a.message.date) - +new Date(b.message.date));
+  // Each email once (Gmail's label copies are the same email).
+  const seen = new Set<string>();
   for (const { message, links } of sorted) {
+    const mid = (message.headerMessageId || "").replace(/^<|>$/g, "").toLowerCase();
+    if (mid && seen.has(mid)) continue;
+    if (mid) seen.add(mid);
     for (const link of links) {
       const existing = byUrl.get(link.url);
       if (existing) {

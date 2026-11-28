@@ -48,10 +48,11 @@ export function validZone(tz: string | undefined): tz is string {
   try { new Intl.DateTimeFormat("en-US", { timeZone: tz }); return true; } catch { return false; }
 }
 /** "2026-11-03T07:50" in Europe/Lisbon → the instant. An address with its own offset wins; no zone: this Mac's. */
-export function localInstant(local: string, tz?: string): Clock | null {
+/** `hour`: the time of day for a date alone (a hotel's check-in or check-out day, not midnight). */
+export function localInstant(local: string, tz?: string, hour = 0): Clock | null {
   const m = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{1,2}):(\d{2})(?::(\d{2}))?)?(?:\.\d+)?\s*(Z|[+-]\d{2}:?\d{2})?$/.exec(String(local || "").trim());
   if (!m) return null;
-  const [, y, mo, d, h = "0", mi = "0", s = "0", zone] = m;
+  const [, y, mo, d, h = String(hour), mi = "0", s = "0", zone] = m;
   const wall = Date.UTC(+y, +mo - 1, +d, +h, +mi, +s);
   if (!Number.isFinite(wall)) return null;
   if (zone) {
@@ -121,7 +122,9 @@ const addressOf = (v: any): string | undefined => {
   const parts = [a?.streetAddress, [a?.postalCode, a?.addressLocality].filter(Boolean).join(" "), a?.addressRegion, typeof a?.addressCountry === "string" ? a.addressCountry : a?.addressCountry?.name].map(str).filter(Boolean);
   return parts.length ? parts.join(", ") : undefined;
 };
-const clockOf = (v: unknown) => { const s = str(v); return s ? localInstant(s) : null; };
+const clockOf = (v: unknown, hour = 0) => { const s = str(v); return s ? localInstant(s, undefined, hour) : null; };
+/** Usual hotel times, for a check-in or check-out given as a date alone. */
+const CHECK_IN_HOUR = 15, CHECK_OUT_HOUR = 11;
 
 /** Reservations in the email's JSON-LD (as airlines, hotels and booking sites send them for Gmail). */
 export function markupBookings(html: string | undefined, mid: string): Booking[] {
@@ -143,7 +146,7 @@ export function markupBookings(html: string | undefined, mid: string): Booking[]
       const number = kind === "flight" ? [carrier, str(f.flightNumber)].filter(Boolean).join(" ") : str(f.trainNumber);
       if (start) b = { ...base, provider: str(f.airline?.name) || str(f.provider?.name) || str(f.trainCompany?.name), number, from: placeOf(f.departureAirport || f.departureStation || f.departureBusStop), to: placeOf(f.arrivalAirport || f.arrivalStation || f.arrivalBusStop), gate: str(f.departureGate), terminal: str(f.departureTerminal), seat: str(r.airplaneSeat) || str(r.reservedTicket?.ticketedSeat?.seatNumber), start, ...(end ? { end } : {}) };
     } else if (kind === "hotel") {
-      const start = clockOf(r.checkinTime || r.checkinDate), end = clockOf(r.checkoutTime || r.checkoutDate);
+      const start = clockOf(r.checkinTime || r.checkinDate, CHECK_IN_HOUR), end = clockOf(r.checkoutTime || r.checkoutDate, CHECK_OUT_HOUR);
       if (start) b = { ...base, name: str(f.name), provider: str(f.name), address: addressOf(f), city: str(f.address?.addressLocality), start, ...(end ? { end } : {}) };
     } else if (kind === "car") {
       const start = clockOf(r.pickupTime), end = clockOf(r.dropoffTime);
@@ -205,9 +208,10 @@ export function travelAnswer(body: any, mid: string): Booking[] | null {
   const out: Booking[] = [];
   for (const a of answer.bookings) {
     if (!a || !KINDS.includes(a.kind)) continue;
-    const start = localInstant(a.start_local, a.start_timezone);
+    const hotel = a.kind === "hotel";
+    const start = localInstant(a.start_local, a.start_timezone, hotel ? CHECK_IN_HOUR : 0);
     if (!start) continue;
-    const end = a.end_local ? localInstant(a.end_local, a.end_timezone || a.start_timezone) : null;
+    const end = a.end_local ? localInstant(a.end_local, a.end_timezone || a.start_timezone, hotel ? CHECK_OUT_HOUR : 0) : null;
     const place = (code?: string, city?: string): Place | undefined => (str(code) || str(city) ? { ...(str(code) ? { code: str(code)!.toUpperCase() } : {}), ...(str(city) ? { city: str(city) } : {}) } : undefined);
     const b: Omit<Booking, "key"> = {
       kind: a.kind, status: a.status === "cancelled" ? "cancelled" : "confirmed", mid, mids: [mid], start,
@@ -230,7 +234,8 @@ const norm = (s?: string) => (s || "").toLowerCase().replace(/[^a-z0-9]+/g, "");
 export function bookingKey(b: Pick<Booking, "kind" | "number" | "confirmation" | "name" | "provider" | "start">): string {
   const day = dayKey(b.start);
   if ((b.kind === "flight" || b.kind === "train") && b.number) return `${b.kind}|${norm(b.number)}|${day}`;
-  if (b.kind === "hotel") return `hotel|${norm(b.confirmation) || norm(b.name || b.provider)}`;
+  // Without a confirmation number, the check-in day tells two stays at the same hotel (chain) apart.
+  if (b.kind === "hotel") return b.confirmation ? `hotel|${norm(b.confirmation)}` : `hotel|${norm(b.name || b.provider)}|${day}`;
   if (b.kind === "car") return `car|${norm(b.confirmation) || norm(b.provider)}|${day}`;
   return `${b.kind}|${norm(b.name || b.provider)}|${day}`;
 }

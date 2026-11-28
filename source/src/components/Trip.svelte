@@ -17,12 +17,19 @@
 
   // Meetings on your calendar during the trip, at a place (not only a video link).
   let meetings = $state<CalendarEvent[]>([]);
+  // Read again only when the trip or its dates change (store.trips is rebuilt every minute); a late answer
+  // for another trip is dropped.
+  const span = $derived(trip ? `${trip.id}|${trip.start.at}|${trip.end.at}` : "");
   $effect(() => {
-    const t = trip;
-    if (!t || typeof api?.sparkCalendar?.calendarView !== "function") return;
-    untrack(() => void Promise.resolve(api.sparkCalendar.calendarView(new Date(t.start.at).toISOString(), new Date(t.end.at).toISOString(), { details: true }))
-      .then((view: any) => { meetings = (view?.events || []).filter((e: CalendarEvent) => !e.cancelled && !e.allDay && e.location && !/^(?:https?:|microsoft teams|zoom|google meet)/i.test(e.location.trim())); })
-      .catch(() => {}));
+    const key = span;
+    const t = untrack(() => trip);
+    meetings = [];
+    if (!key || !t || typeof api?.sparkCalendar?.calendarView !== "function") return;
+    let active = true;
+    void Promise.resolve(api.sparkCalendar.calendarView(new Date(t.start.at).toISOString(), new Date(t.end.at).toISOString(), { details: true }))
+      .then((view: any) => { if (active) meetings = (view?.events || []).filter((e: CalendarEvent) => !e.cancelled && !e.allDay && e.location && !/^(?:https?:|microsoft teams|zoom|google meet)/i.test(e.location.trim())); })
+      .catch(() => {});
+    return () => { active = false; };
   });
   const days = $derived.by(() => {
     if (!trip) return [];

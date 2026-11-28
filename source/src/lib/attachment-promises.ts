@@ -41,7 +41,8 @@ export const kindOf = (name: string): FileKind | null => (Object.keys(KIND_EXT) 
 
 /** Sentences of the user's own text that promise a file, with the kinds they name. */
 export function promises(text: string): { sentence: string; kinds: FileKind[] }[] {
-  return text.replace(/\s+/g, " ").split(/(?<=[.!?])\s+|\n/).map((s) => s.trim()).filter(Boolean)
+  // Lines first (a line without a full stop is still its own sentence), then sentences within each line.
+  return text.split(/\n+/).flatMap((line) => line.replace(/\s+/g, " ").split(/(?<=[.!?])\s+/)).map((s) => s.trim()).filter(Boolean)
     .filter((sentence) => PROMISE.test(sentence) && !THEIRS.test(sentence))
     .map((sentence) => ({ sentence, kinds: KIND_WORDS.filter(([, words]) => words.test(sentence)).map(([kind]) => kind) }));
 }

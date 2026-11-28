@@ -16,6 +16,9 @@ export class OutboxService {
   private chain: Promise<unknown> = Promise.resolve();
   /** Emails this background is sending (a "sending" one that isn't was cut off). */
   private sending = new Set<string>();
+  /** Thunderbird's message ids are only good within one run: emails queued before this background started
+   *  aren't looked up by id. */
+  private startedAt = Date.now();
 
   constructor(private native: any, private addFollowUp: (f: FollowUp) => Promise<unknown>, private store = new OutboxStore(native)) {}
 
@@ -37,10 +40,15 @@ export class OutboxService {
     }
   }
 
+  /** Settles once the emails being sent now are done. */
+  idle(): Promise<unknown> { return this.chain; }
+
   /** Returns true when the alarm was an outbox email's. */
   async alarm(name: string): Promise<boolean> {
     if (!name.startsWith(PREFIX)) return false;
     await this.send(name.slice(PREFIX.length));
+    // Fired a moment early (one-shot alarms are gone once fired): set it again rather than leave the email waiting.
+    await this.schedule();
     return true;
   }
 
@@ -70,8 +78,12 @@ export class OutboxService {
         const sent = await this.deliver(email);
         await this.store.remove(email.id);
         let reminder = "";
-        if (email.followUp && sent?.headerMessageId) {
-          await this.addFollowUp(followUpFor(sent.headerMessageId, email.subject, email.to, Date.now(), email.followUp)).then(
+        // Who a reply is awaited from: To and Cc (not Bcc), as when sending from the composer.
+        const awaited = email.details?.to ? [...(email.details.to || []), ...(email.details.cc || [])] : email.to;
+        const sentMid = sent?.headerMessageId;
+        if (email.followUp && !sentMid) reminder = " · couldn't set the reminder";
+        else if (email.followUp && sentMid) {
+          await this.addFollowUp(followUpFor(sentMid, email.subject, awaited, Date.now(), email.followUp)).then(
             () => { reminder = ` · reminder in ${email.followUp === 1 ? "1 day" : `${email.followUp} days`} if no reply`; },
             () => { reminder = " · couldn't set the reminder"; });
         }
@@ -105,7 +117,9 @@ export class OutboxService {
   private async deliver(email: QueuedEmail): Promise<{ headerMessageId?: string } | undefined> {
     const native = this.native;
     const { minimizeCompose } = await native.storage.local.get({ minimizeCompose: true });
-    const related = await this.find(email.related?.mid, email.mode === "draft");
+    // Found by Message-ID; by Thunderbird's id only when that wasn't known and it's still this session's id.
+    const related = await this.find(email.related?.mid, email.mode === "draft")
+      ?? (!email.related?.mid && email.related?.id !== undefined && email.queuedAt >= this.startedAt ? await native.messages.get(email.related.id).catch(() => undefined) : undefined);
     if (email.mode === "forward" && !related) throw new Error("the forwarded email isn't in Thunderbird any more");
     let sent: any;
     if (windowFree(email.mode, email.threaded) && typeof native.messages.sendMessage === "function") {
@@ -119,7 +133,8 @@ export class OutboxService {
       catch (error) { await closeComposeTab(native, tab); throw error; }
     }
     // A draft that was sent: its old copy goes (as when sending from the composer).
-    if (email.mode === "draft" && related && isDraftCopy(related)) await native.messages.delete([related.id], { deletePermanently: true }).catch(() => native.messages.delete([related.id], true)).catch(() => {});
+    // Not one whose attachments couldn't all be loaded: Ember promised to keep that draft.
+    if (email.mode === "draft" && related && isDraftCopy(related) && !email.draft?.keepOriginal) await native.messages.delete([related.id], { deletePermanently: true }).catch(() => native.messages.delete([related.id], true)).catch(() => {});
     return sent;
   }
 }

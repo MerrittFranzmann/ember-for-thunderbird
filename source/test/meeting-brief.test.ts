@@ -8,7 +8,7 @@ const at = (iso: string) => Date.parse(iso);
 const me = new Set(["me@northwind.example"]);
 const event = (p: Partial<CalendarEvent>): CalendarEvent => ({ accountId: "a", id: "x", uid: "U", subject: "Studio sync", start: "2026-10-28T17:30:00Z", end: "2026-10-28T18:00:00Z", allDay: false, location: "", freeBusy: "Busy", response: "accept", cancelled: false,
   attendees: [{ name: "Ada Lovelace", email: "ada@partner.org", role: "organizer" }, { name: "Me", email: "ME@northwind.example", role: "required" }, { name: "Grace Hopper", email: "grace@northwind.example", role: "required" }], ...p });
-const mail = (p: Partial<MessageHeader>): MessageHeader => ({ id: 1, date: new Date("2026-10-27T12:00:00Z"), author: "x@y.z", subject: "s", flagged: false, recipients: [], ccList: [], bccList: [], headerMessageId: "m", size: 1, tags: [], folder: { id: "f", name: "Inbox", path: "/INBOX", specialUse: ["inbox"] }, ...p });
+const mail = (p: Partial<MessageHeader>): MessageHeader => ({ id: 1, date: new Date("2026-10-27T12:00:00Z"), author: "x@y.z", subject: "s", flagged: false, recipients: [], ccList: [], bccList: [], headerMessageId: "m", size: 1, tags: [], folder: { id: "f", name: "Inbox", path: "/INBOX", specialUse: ["inbox"] }, ...p, ...(p.headerMessageId ? {} : { headerMessageId: `m${p.id ?? 1}` }) });
 
 describe("before your meeting", () => {
   const now = at("2026-10-28T17:22:00Z");

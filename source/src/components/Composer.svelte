@@ -9,7 +9,7 @@
   import RecipientInput from "./RecipientInput.svelte";
   import Icon from "./Icon.svelte";
   import HtmlFrame from "./HtmlFrame.svelte";
-  import { prepareHtml } from "../lib/body";
+  import { holdQuotedRemote, prepareHtml, releaseQuotedRemote } from "../lib/body";
   import { accessOf, sharedLinks } from "../lib/shared-links";
   import { sendLaterChoices, sendTimeText } from "../lib/outbox";
 
@@ -25,6 +25,22 @@
   let initialized = false;
   let confirmDiscard = $state(false);
   let initialHtml = "";
+  /** Remote images in a reopened draft's quoted mail, parked while "Always load remote images" is off. */
+  let heldImages = $state(0);
+  function showHeldImages() {
+    if (!editor) return;
+    const clean = editor.innerHTML === initialHtml;
+    for (const el of editor.querySelectorAll("*")) {
+      for (const a of ["src", "srcset", "background", "style"]) {
+        const v = el.getAttribute(`data-ember-${a}`);
+        if (v === null) continue;
+        el.setAttribute(a, v);
+        el.removeAttribute(`data-ember-${a}`);
+      }
+    }
+    if (clean) initialHtml = editor.innerHTML;
+    heldImages = 0;
+  }
   let sigOpen = $state(false);
   /** The From menu (Ember's own, like Signature: the system dropdown is drawn in Thunderbird's style). */
   let fromOpen = $state(false);
@@ -59,10 +75,12 @@
   $effect(() => {
     if (!editor || !d || initialized) return;
     initialized = true;
-    editor.innerHTML = d.html;
+    const held = store.settings.loadRemoteImages ? { html: d.html, held: 0 } : holdQuotedRemote(d.html);
+    heldImages = held.held;
+    editor.innerHTML = held.html;
     initialHtml = editor.innerHTML;
     checkLinksSoon();
-    composer.getEditorHtml = () => editor?.innerHTML || "";
+    composer.getEditorHtml = () => releaseQuotedRemote(editor?.innerHTML || "");
     const focusTo = !d.to.length;
     setTimeout(() => {
       if (!focusTo || d.mode !== "new") {
@@ -502,6 +520,9 @@
       </div>
 
       <div class="body-scroll">
+        {#if heldImages}
+          <div class="held-images"><span>Images in the quoted email are blocked.</span><button class="pill sm" onclick={showHeldImages}>Show images</button></div>
+        {/if}
         <div
           class="editor"
           bind:this={editor}
@@ -853,6 +874,8 @@
   .editor :global(.moz-signature) {
     color: var(--text-2);
   }
+  .held-images { display: flex; align-items: center; gap: 10px; margin: 8px 0 4px; padding: 6px 10px; border-radius: 8px; background: var(--surface-2); color: var(--text-2); font-size: 12.5px; }
+  .held-images span { flex: 1; }
   .quote-toggle {
     margin-top: 8px;
   }

@@ -111,6 +111,26 @@ describe("the background outbox", () => {
     expect(n.compose.beginNew).toHaveBeenCalledWith(6, expect.anything());
     expect(n.messages.delete).toHaveBeenCalledWith([6], { deletePermanently: true });
   });
+  it("keeps a draft Ember promised to keep (some of its attachments couldn't be loaded)", async () => {
+    const n = native(); const store = fresh(n);
+    n.messages.query.mockResolvedValueOnce({ messages: [{ id: 6, folder: { specialUse: ["drafts"] } }] });
+    const service = new OutboxService(n, vi.fn(), store);
+    await store.put(email({ id: "d", mode: "draft", related: { id: 3, mid: "draft@example.org" }, draft: { mode: "draft", keepOriginal: true, files: [] } }));
+    await service.send("d");
+    expect(n.messages.sendMessage).toHaveBeenCalled();
+    expect(n.messages.delete).not.toHaveBeenCalled();
+  });
+  it("awaits a reply from To and Cc only, and says when no reminder could be set", async () => {
+    const n = native(); const store = fresh(n); const followUp = vi.fn(async (_f: any) => {});
+    const service = new OutboxService(n, followUp, store);
+    await store.put(email({ id: "b", followUp: 2, to: ["Ada <ada@example.org>", "Hidden <bcc@example.org>"], details: { to: ["Ada <ada@example.org>"], cc: [], bcc: ["Hidden <bcc@example.org>"], subject: "Plan", body: "", isPlainText: false } }));
+    await service.send("b");
+    expect(JSON.stringify(followUp.mock.calls[0][0])).not.toContain("bcc@example.org");
+    n.messages.sendMessage.mockResolvedValueOnce({} as any);
+    await store.put(email({ id: "c", followUp: 2 }));
+    await service.send("c");
+    expect(n.storage.local.set).toHaveBeenLastCalledWith({ outboxEvent: expect.objectContaining({ text: expect.stringContaining("couldn't set the reminder") }) });
+  });
   it("deletes nothing when the draft's only copies left aren't in Drafts (a sent draft keeps its Message-ID)", async () => {
     const n = native(); const store = fresh(n);
     n.messages.query.mockResolvedValueOnce({ messages: [{ id: 5, folder: { specialUse: ["sent"] } }] });

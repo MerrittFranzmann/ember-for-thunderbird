@@ -19,3 +19,22 @@ describe("conversation rendering", () => {
     expect(html).toContain("<blockquote>");
   });
 });
+
+describe("plain-text links", () => {
+  it("links the address inside <…> and quotes, not the escaped bracket", () => {
+    const html = textToHtml(`See <https://example.com/x?a=1&b=2> or "https://example.com/y".`);
+    expect(html).toContain(`href="https://example.com/x?a=1&amp;b=2"`);
+    expect(html).toContain(`&lt;<a`); expect(html).toContain(`</a>&gt;`);
+    expect(html).toContain(`href="https://example.com/y"`);
+    expect(html).not.toContain("&amp;gt");
+  });
+});
+
+describe("Apple Mail text around a file", () => {
+  it("keeps the text after an inline file (text, file, text)", () => {
+    const part = (contentType: string, body?: string, name?: string) => ({ contentType, body, name, headers: {} } as any);
+    const b = extractBodies({ contentType: "multipart/alternative", parts: [part("text/plain", "Before\nAfter"), { contentType: "multipart/mixed", parts: [part("text/html", "<html><body><p>Before</p></body></html>"), part("application/pdf", undefined, "plan.pdf"), part("text/html", "<html><body style='x'><p>After</p></body></html>")] }] } as any);
+    expect(b.html).toContain("Before"); expect(b.html).toContain("<p>After</p>");
+    expect(b.text).toBe("Before\nAfter");
+  });
+});

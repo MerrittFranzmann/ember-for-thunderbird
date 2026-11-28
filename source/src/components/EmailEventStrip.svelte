@@ -7,6 +7,7 @@
   import { draftFromEmail } from "../lib/calendar-edit";
   import { findTimes, type FoundTime } from "../lib/time-phrases";
   import { extractBodies, htmlToText, splitQuotedText } from "../lib/body";
+  import { splitHtmlHistory } from "../lib/quoted-history";
   import { loadMessageBody } from "../lib/message-data";
   import { splitAddrs, type Addr } from "../lib/format";
   import { shortTime } from "../lib/calendar-grid";
@@ -27,7 +28,8 @@
     void loadMessageBody(api, id).then((full: any) => {
       if (forId !== id) return;
       const bodies = extractBodies(full);
-      const text = splitQuotedText(bodies.text ?? htmlToText(bodies.html || "")).text;
+      // Only this email's own words: an HTML-only reply's quote (Outlook's "From: / Sent:" block) is taken out first.
+      const text = splitQuotedText(bodies.text ?? htmlToText(bodies.html ? splitHtmlHistory(bodies.html).current : "")).text;
       const now = Date.now();
       // Times still ahead (or within the last hour), from when the email was sent.
       times = findTimes(`${message.subject || ""}\n${text}`, new Date(message.date)).filter((t) => t.end > now - 3600000).slice(0, 4);

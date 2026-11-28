@@ -28,6 +28,12 @@ export const needsComposer = (error: any) => /needs Thunderbird's composer/.test
 export async function sendThreaded(native: any, mode: string, relatedId: number | undefined, det: any, threaded: boolean | undefined): Promise<{ headerMessageId?: string } | null> {
   const kind = threadedKind(native, mode, threaded, relatedId);
   if (!kind) return null;
+  // Thunderbird's Attachment flag (the Experiment's check) is missing on some mail, e.g. Apple Mail's
+  // "inline" files: any part other than an inline image means the composer, which carries them over.
+  if (kind === "forward" && typeof native.messages?.listAttachments === "function") {
+    const parts = await Promise.resolve(native.messages.listAttachments(relatedId)).catch(() => null);
+    if (!parts || parts.some((a: any) => !(a.contentId && /^image\//i.test(a.contentType || "")))) return null;
+  }
   try {
     return await native.sparkSend.send(det, { kind, relatedId });
   } catch (error) {

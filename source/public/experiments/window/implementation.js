@@ -283,13 +283,16 @@ class SparkOnly {
   adopt(win) {
     if (this.seen.has(win)) return;
     this.seen.add(win);
-    win.addEventListener("activate", () => {
+    // Removed when this version stops, so an update doesn't leave the old code (and its add-on) attached.
+    this.cleanups ||= [];
+    const listen = (type, handler) => { win.addEventListener(type, handler); this.cleanups.push(() => { try { win.removeEventListener(type, handler); clearTimeout(win.sparkTrimTimer); } catch {} }); };
+    listen("activate", () => {
       if (!this.on) return;
       if (!this.userShown && this.hidden.has(win)) this.fireReopen();
       // Back in Ember after a trip to Thunderbird's window (Open in Thunderbird, Switch to Thunderbird): hide it again.
       else if (this.userShown && this.isSpark(win)) this.hideMain();
     });
-    win.addEventListener("close", (event) => {
+    listen("close", (event) => {
       if (this.on && this.isSpark(win)) { event.preventDefault(); win.minimize(); }
     });
     // Minimized, Ember's page keeps its GPU drawing memory (about 25 MB): it stops drawing until the window
@@ -308,7 +311,7 @@ class SparkOnly {
         } catch (error) { Cu.reportError(error); }
       }, Services.prefs.getIntPref("extensions.spark.minimizedTrimMs", 600000));
     };
-    win.addEventListener("sizemodechange", () => {
+    listen("sizemodechange", () => {
       if (!this.isSpark(win)) return;
       if (win.windowState !== win.STATE_MINIMIZED) { clearTimeout(win.sparkTrimTimer); this.setDrawing(win, true); return; }
       minimized();
@@ -316,7 +319,7 @@ class SparkOnly {
     if (win.windowState === win.STATE_MINIMIZED && this.isSpark(win)) minimized();
     // Closing Thunderbird's last window after switching to it means "done with Thunderbird": back to
     // Ember mode, so the Dock (which opens a new main window) brings Ember back, not Thunderbird.
-    win.addEventListener("unload", () => {
+    listen("unload", () => {
       if (this.quitting || Services.startup.shuttingDown) return;
       if (this.on && this.userShown && win.document.documentElement.getAttribute("windowtype") === MAIN && !this.mains().some((w) => w !== win)) {
         if (this.focusSpark()) this.userShown = false; // only when there's an Ember to return to
@@ -452,6 +455,8 @@ class SparkOnly {
     if (isAppShutdown) return;
     this.stopped = true;
     this.unwatch();
+    for (const remove of this.cleanups || []) remove();
+    this.cleanups = [];
     this.restoreLighten();
     this.applyDock(); // Thunderbird's own icon again (disabled, removed or updating)
     // Ember is installing its own update (update Experiment): the new version hides the window again

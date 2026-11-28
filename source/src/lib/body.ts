@@ -23,6 +23,13 @@ export function extractBodies(root: MessagePart | undefined): Bodies {
     const disp = (p.headers?.["content-disposition"]?.[0] || "").toLowerCase();
     const isAttachment = disp.startsWith("attachment") || !!p.name;
     if (ct === "message/rfc822" && p !== root) return; // forwarded message attachment
+    // Apple Mail puts a file in the middle of the text as text, file, text (multipart/mixed): all the text, not the first piece.
+    if (ct.startsWith("multipart/mixed")) {
+      const pieces = (kind: string) => (p.parts || []).filter((c) => (c.contentType || "").toLowerCase().startsWith(kind) && typeof c.body === "string" && !c.name && !(c.headers?.["content-disposition"]?.[0] || "").toLowerCase().startsWith("attachment"));
+      const html = pieces("text/html"), text = pieces("text/plain");
+      if (html.length > 1 && out.html === undefined) out.html = html[0].body + html.slice(1).map((c) => /<body[^>]*>([\s\S]*)<\/body>/i.exec(c.body!)?.[1] ?? c.body).join("");
+      if (text.length > 1 && out.text === undefined) out.text = text.map((c) => c.body).join("\n");
+    }
     if (!isAttachment && typeof p.body === "string") {
       if (ct.startsWith("text/html") && out.html === undefined) out.html = p.body;
       else if (ct.startsWith("text/plain") && out.text === undefined) out.text = p.body;
@@ -85,17 +92,23 @@ export function textToHtml(text: string): string {
       quoteDepth--;
     }
     const content = m ? line.slice(m[1].length) : line;
-    out.push(linkify(escapeHtml(content)) + "\n");
+    out.push(linkify(content) + "\n");
   }
   while (quoteDepth-- > 0) out.push("</blockquote>");
   return out.join("");
 }
 
-export function linkify(escaped: string): string {
-  return escaped.replace(URL_RE, (u) => {
+/** Plain text → escaped HTML with its links clickable. Links are found in the raw text (found after
+ *  escaping, "<https://x/a>" linked to "https://x/a&gt" ). */
+export function linkify(raw: string): string {
+  let out = "", last = 0;
+  for (const m of raw.matchAll(URL_RE)) {
+    const u = m[0], at = m.index ?? 0;
     const href = u.startsWith("www.") ? "https://" + u : u;
-    return `<a href="${href}" target="_blank" rel="noopener noreferrer">${u}</a>`;
-  });
+    out += escapeHtml(raw.slice(last, at)) + `<a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">${escapeHtml(u)}</a>`;
+    last = at + u.length;
+  }
+  return out + escapeHtml(raw.slice(last));
 }
 
 export interface PreparedHtml {
@@ -246,6 +259,41 @@ export function bodyInner(html: string): string {
     for (const a of Array.from(el.attributes)) if (a.name.toLowerCase().startsWith("on")) el.removeAttribute(a.name);
   });
   return doc.body?.innerHTML || "";
+}
+
+const HELD = ["src", "srcset", "background", "style"] as const;
+const REMOTE_URL_RE = /url\(\s*['"]?\s*(https?:)?\/\//i;
+
+/** Quoted mail in a reopened draft goes into the composer's live page, which has no image CSP: its remote
+ *  images (tracking pixels) are parked as data-ember-* while editing. Parsed inertly, so nothing loads. */
+export function holdQuotedRemote(html: string): { html: string; held: number } {
+  const doc = new DOMParser().parseFromString(`<body>${html}</body>`, "text/html");
+  let held = 0;
+  for (const el of Array.from(doc.body.querySelectorAll("blockquote *, .moz-forward-container *, blockquote, .moz-forward-container"))) {
+    for (const a of HELD) {
+      const v = el.getAttribute(a);
+      if (!v) continue;
+      const remote = a === "style" ? REMOTE_URL_RE.test(v) : a === "srcset" ? /https?:/i.test(v) : REMOTE_RE.test(v.trim());
+      if (!remote) continue;
+      el.setAttribute(`data-ember-${a}`, v);
+      el.removeAttribute(a);
+      held++;
+    }
+  }
+  return held ? { html: doc.body.innerHTML, held } : { html, held: 0 };
+}
+
+/** Puts parked images back (for sending, saving, or "Show images"). */
+export function releaseQuotedRemote(html: string): string {
+  if (!html.includes("data-ember-")) return html;
+  const doc = new DOMParser().parseFromString(`<body>${html}</body>`, "text/html");
+  for (const a of HELD) {
+    for (const el of Array.from(doc.body.querySelectorAll(`[data-ember-${a}]`))) {
+      el.setAttribute(a, el.getAttribute(`data-ember-${a}`) || "");
+      el.removeAttribute(`data-ember-${a}`);
+    }
+  }
+  return doc.body.innerHTML;
 }
 
 /** Separate a trailing reply history while preserving inline responses. */

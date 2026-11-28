@@ -30,4 +30,15 @@ describe("replies without Thunderbird's composer window", () => {
     await expect(sendThreaded(native, "reply", 4, {}, false)).rejects.toThrow("SMTP refused");
     expect(needsComposer("x")).toBe(false);
   });
+  it("checks the forwarded email's parts itself (Thunderbird's Attachment flag can be missing)", async () => {
+    const parts: any[] = [];
+    const native = { sparkSend: { send: vi.fn(async () => ({ headerMessageId: "sent@x" })) }, messages: { listAttachments: vi.fn(async () => parts) } };
+    expect(await sendThreaded(native, "forward", 4, {}, false)).toEqual({ headerMessageId: "sent@x" });
+    parts.push({ partName: "1.2", contentId: "<logo@x>", contentType: "image/png" });
+    expect(await sendThreaded(native, "forward", 4, {}, false)).toEqual({ headerMessageId: "sent@x" });
+    parts.push({ partName: "1.3", contentDisposition: "inline", contentType: "application/pdf", name: "plan.pdf" });
+    expect(await sendThreaded(native, "forward", 4, {}, false)).toBeNull();
+    expect(native.sparkSend.send).toHaveBeenCalledTimes(2);
+    expect(await sendThreaded(native, "reply", 4, {}, false)).toEqual({ headerMessageId: "sent@x" });
+  });
 });

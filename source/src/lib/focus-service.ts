@@ -3,6 +3,7 @@
 // the next change (an alarm) or when the network changes. While quiet hours or work accounts are set, Ember
 // announces new mail itself (Thunderbird's own alert and sound are off) and only for what should notify.
 import { FOCUS_DEFAULTS, focusState, shouldNotify, sparkAnnounces, type FocusSettings, type FocusState } from "./focus";
+import { isSpamSender, readFeedback } from "./spam";
 
 const ALARM = "spark-focus";
 const PREFIX = "spark-mail:";
@@ -58,7 +59,9 @@ export class FocusService {
     const role = (folder?.specialUse || [])[0] || folder?.type || "";
     if (QUIET_FOLDERS.includes(role)) return;
     const state = await this.refresh();
-    const messages: any[] = (list?.messages || []).filter((m: any) => m.read === false && shouldNotify(s, state, { author: m.author, subject: m.subject, accountId: m.folder?.accountId ?? folder?.accountId, junk: m.junk }));
+    // Not mail from senders marked as spam (it's moved to Spam a moment later).
+    const spam = readFeedback((await Promise.resolve(this.native.storage.local.get({ spamFeedback: null })).catch(() => ({})) as any)?.spamFeedback);
+    const messages: any[] = (list?.messages || []).filter((m: any) => m.read === false && !isSpamSender(spam, m.author) && shouldNotify(s, state, { author: m.author, subject: m.subject, accountId: m.folder?.accountId ?? folder?.accountId, junk: m.junk }));
     if (!messages.length) return;
     const name = (author: string) => String(author || "").replace(/\s*<[^>]*>\s*$/, "").replace(/^"|"$/g, "").trim() || author;
     if (messages.length > 3) {

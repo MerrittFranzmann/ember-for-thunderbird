@@ -55,3 +55,10 @@ describe("older versions", () => {
     expect(warnings[0].detail).toMatch(/^Ada sent budget-v3.xlsx on /);
   });
 });
+
+describe("promises on their own lines", () => {
+  it("finds a promise on a line after a thank-you line without full stops", async () => {
+    const { promises } = await import("../src/lib/attachment-promises");
+    expect(promises("Hi Sam\nThanks for your time today\nI've attached the deck").map((p) => p.sentence)).toEqual(["I've attached the deck"]);
+  });
+});

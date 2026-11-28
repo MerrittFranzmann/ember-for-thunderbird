@@ -47,8 +47,11 @@ export function involves(message: MessageHeader, people: Set<string>): boolean {
 export function briefMail(headers: MessageHeader[], brief: MeetingBrief, now: number): MessageHeader[] {
   const people = new Set(brief.people.map((p) => p.email));
   const since = new Date(`${ymd(now - BRIEF_DAYS * DAY)}T00:00:00`).getTime();
+  const seen = new Set<string>();
   return headers.filter((m) => +new Date(m.date) >= since && !m.junk && !m.folder?.specialUse?.some((use) => use === "junk" || use === "trash") && involves(m, people))
-    .sort((a, b) => +new Date(b.date) - +new Date(a.date));
+    .sort((a, b) => +new Date(b.date) - +new Date(a.date))
+    // Each email once (Gmail's label copies), as the list it opens shows them.
+    .filter((m) => { const mid = (m.headerMessageId || "").replace(/^<|>$/g, "").toLowerCase(); if (!mid) return true; if (seen.has(mid)) return false; seen.add(mid); return true; });
 }
 
 /** "5 recent emails with Ada Lovelace and Grace Hopper": the people the emails are with, most first. */

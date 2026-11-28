@@ -8,13 +8,16 @@
   import Icon from "./Icon.svelte";
 
   let open = $state(false);
+  // "Now" when the menu opened (a derived Date.now() was frozen at first use: "Quiet for 1 hour" chosen hours
+  // later set a time already past, and did nothing).
+  let now = $state(Date.now());
   const focus = $derived(store.focusState);
   const quiet = $derived(!!focus?.quiet);
   const hidden = $derived(focus?.hiddenAccounts.length || 0);
-  const override = $derived(store.settings.focusOverride && store.settings.focusOverride.until > Date.now() ? store.settings.focusOverride : null);
+  const override = $derived(store.settings.focusOverride && store.settings.focusOverride.until > now ? store.settings.focusOverride : null);
   const until = (time: number) => sendTimeText(time).replace(/^Today, /, "").replace(/^Tomorrow, /, "tomorrow ");
-  const next = $derived(focus?.nextChange ?? Date.now() + 2 * 3600000);
-  const choices = $derived(quietChoices(store.settings, Date.now()));
+  const next = $derived(focus?.nextChange ?? now + 2 * 3600000);
+  const choices = $derived(quietChoices(store.settings, now));
 
   function set(change: { quiet?: boolean; showWork?: boolean }, time: number) {
     const keep = override ? { quiet: override.quiet, showWork: override.showWork } : {};
@@ -27,7 +30,7 @@
 </script>
 
 <div class="focus" role="presentation" onkeydown={onKey}>
-  <button class="icon-btn" class:on={quiet || hidden > 0} aria-haspopup="menu" aria-expanded={open} aria-label="Focus" title={quiet ? "Quiet hours: only let-through mail notifies" : hidden ? "Work mail hidden" : "Focus"} onclick={() => (open = !open)}>
+  <button class="icon-btn" class:on={quiet || hidden > 0} aria-haspopup="menu" aria-expanded={open} aria-label="Focus" title={quiet ? "Quiet hours: only let-through mail notifies" : hidden ? "Work mail hidden" : "Focus"} onclick={() => { now = Date.now(); open = !open; }}>
     <Icon name="moon" />
   </button>
   {#if open}

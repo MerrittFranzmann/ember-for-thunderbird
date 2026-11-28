@@ -12,6 +12,8 @@ const mocks = vi.hoisted(() => {
 });
 vi.mock("../src/lib/api", () => ({ api: mocks.api, env: { get tb() { return mocks.state.tb; }, get hasBackgroundSend() { return mocks.state.background; }, hasBackgroundSave: true, hasUserAction: true } }));
 vi.mock("../src/lib/store.svelte", () => ({ store: mocks.store }));
+vi.mock("../src/lib/body", async (original) => ({ ...await original<object>(), bodyInner: (html: string) => html.replace(/^.*<body[^>]*>|<\/body>.*$/gs, "") }));
+vi.mock("../src/lib/inline-images", () => ({ inlineImage: vi.fn(async () => "data:image/png;base64,QQ==") }));
 import { composer } from "../src/lib/compose.svelte";
 import { sendSettings } from "../src/lib/send-settings.svelte";
 const to = [{ name: "Recipient", email: "recipient@example.org" }];
@@ -55,6 +57,14 @@ describe("sending without unnecessary Thunderbird windows", () => {
     expect(mocks.api.compose.beginForward).toHaveBeenCalledWith(7, "forwardInline", expect.objectContaining({ subject: "Fwd: Plan" }));
     expect(mocks.api.compose.sendMessage).toHaveBeenCalledOnce();
   });
+  it("forwards the original's inline images as embedded data, not broken cid: links", async () => {
+    (mocks.api.messages.getFull as any).mockResolvedValueOnce({ contentType: "text/html", body: `<p>Logo</p><img src="cid:logo@x">`, headers: {} });
+    (mocks.api.messages as any).listAttachments = vi.fn(async () => [{ partName: "1.2", contentId: "<logo@x>", contentType: "image/png", name: "logo.png", size: 3 }]);
+    await composer.openForward(7); composer.draft!.to = to; expect(await composer.send()).toBe(true);
+    const body = (mocks.api.compose.beginForward.mock.calls[0] as any[])[2].body as string;
+    expect(body).toContain(`src="data:image/png;base64,QQ=="`); expect(body).not.toContain("cid:logo@x");
+    delete (mocks.api.messages as any).listAttachments;
+  });
   it("prevents duplicate sends and retains the user's content after a transport failure", async () => {
     let fail!: (reason: Error) => void; mocks.api.messages.sendMessage.mockImplementationOnce(() => new Promise((_, reject) => fail = reject));
     composer.openNew(to); const send = composer.send(); expect(await composer.send()).toBe(false);
@@ -96,7 +106,7 @@ describe("sending without unnecessary Thunderbird windows", () => {
     mocks.api.messages.query.mockResolvedValueOnce({ messages: [{ id: 49, subject: "Plan", date: new Date(), headerMessageId: "users-own@x" }] } as any)
       .mockResolvedValueOnce({ messages: [{ id: 50, subject: "Other", date: new Date() }, { id: 51, subject: "Plan", date: new Date(), headerMessageId: "draft-51@x" }, { id: 49, subject: "Plan", date: new Date(Date.now() + 1000), headerMessageId: "users-own@x" }] } as any);
     const original = mocks.api.messages.getFull.getMockImplementation();
-    mocks.api.messages.getFull.mockImplementation(async (id: number) => id === 51 ? { contentType: "text/plain", body: "Sounds good.\n\nSee you then", headers: {} } as any : (original as any)(id));
+    (mocks.api.messages.getFull as any).mockImplementation(async (id: number) => id === 51 ? { contentType: "text/plain", body: "Sounds good.\n\nSee you then", headers: {} } as any : (original as any)(id));
     const draft = await composer.saveReplyDraft(7, "Sounds good.\n\nSee you then", false);
     mocks.api.messages.getFull.mockImplementation(original as any);
     expect(draft).toMatchObject({ id: 51, headerMessageId: "draft-51@x" });

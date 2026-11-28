@@ -22,7 +22,21 @@ if (typeof module === "object") module.exports = { focusRoute, focusMac };
 
 const FOCUS_SAVED = "extensions.spark.focus.savedAlerts";
 
+/** Thunderbird's own new-mail alert and sound back as they were before Ember turned them off. */
+function restoreFocusAlerts() {
+  const prefs = Services.prefs;
+  if (!prefs.prefHasUserValue(FOCUS_SAVED)) return;
+  let saved = { alert: true, sound: true };
+  try { saved = JSON.parse(prefs.getStringPref(FOCUS_SAVED)); } catch { /* defaults */ }
+  prefs.setBoolPref("mail.biff.show_alert", !!saved.alert);
+  prefs.setBoolPref("mail.biff.play_sound", !!saved.sound);
+  prefs.clearUserPref(FOCUS_SAVED);
+}
+
 var sparkFocus = class extends ExtensionCommon.ExtensionAPI {
+  /** Disabled, removed or updating: Thunderbird announces new mail itself again (a running Ember turns
+   *  its alerts off again when it next announces mail). Kept across a quit, when Ember starts again. */
+  onShutdown(isAppShutdown) { if (!isAppShutdown) restoreFocusAlerts(); }
   getAPI(context) {
     const { Subprocess } = ChromeUtils.importESModule("resource://gre/modules/Subprocess.sys.mjs");
     Cu.importGlobalProperties(["crypto", "TextEncoder"]);
@@ -61,13 +75,7 @@ var sparkFocus = class extends ExtensionCommon.ExtensionAPI {
             prefs.setBoolPref("mail.biff.play_sound", false);
             return false;
           }
-          if (prefs.prefHasUserValue(FOCUS_SAVED)) {
-            let saved = { alert: true, sound: true };
-            try { saved = JSON.parse(prefs.getStringPref(FOCUS_SAVED)); } catch { /* defaults */ }
-            prefs.setBoolPref("mail.biff.show_alert", !!saved.alert);
-            prefs.setBoolPref("mail.biff.play_sound", !!saved.sound);
-            prefs.clearUserPref(FOCUS_SAVED);
-          }
+          restoreFocusAlerts();
           return true;
         },
         onNetworkChanged: new ExtensionCommon.EventManager({

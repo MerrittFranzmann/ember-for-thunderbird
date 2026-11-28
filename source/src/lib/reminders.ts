@@ -13,6 +13,8 @@ export interface Reminder {
   end: number;
   location: string;
   join: { url: string; label: string } | null;
+  /** The calendar account it's from (kept while that account can't be read). */
+  accountId?: string;
 }
 
 /** A reminder that fires this late after the meeting started is no longer useful. */
@@ -35,6 +37,7 @@ export function planReminders(events: CalendarEvent[], now: number, setting: Rem
       start, end,
       location: event.location,
       join: findJoinLink(event.location, event.body || ""),
+      accountId: event.accountId,
     });
   }
   return plan;

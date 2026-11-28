@@ -185,15 +185,17 @@ native.messages.onNewMailReceived.addListener((folder: any, list: any) => {
 });
 native.sparkFocus?.onNetworkChanged.addListener(() => { void refreshFocus({ network: true }); });
 // The Mac woke: the lock it put on at sleep comes off if this turns out to be a trusted network.
-native.sparkLock?.onWake.addListener(() => { void refreshFocus({ network: true }); });
+native.sparkLock?.onWake.addListener(() => { void refreshFocus({ network: true }); void outbox.schedule().catch(() => {}); });
 native.messages.onUpdated.addListener((message: any, changes: any) => cache.changed(message, changes));
 native.messages.onMoved.addListener((first: any, second: any) => cache.moved(first, second));
 native.messages.onCopied?.addListener((_first: any, copies: any) => cache.received(copies)); // copies are new mail for their folder
 native.messages.onDeleted.addListener((list: any) => cache.deleted(list));
+// The promise keeps the background running until the work is done (an outbox send can take a while).
 native.alarms.onAlarm.addListener((alarm: any) => {
-  if (alarm.name === "spark-cache-sync") cache.tick();
+  // Every 5 minutes the outbox is checked too: an email whose alarm was missed (sleep, a timer firing early) goes.
+  if (alarm.name === "spark-cache-sync") { cache.tick(); return outbox.schedule().then(() => outbox.idle()).catch(() => {}); }
   else if (updates.handles(alarm.name)) void updates.check();
-  else void focus.alarm(alarm.name).then((handled) => handled || outbox.alarm(alarm.name)).then((handled) => handled || followUps.alarm(alarm.name)).then((handled) => handled || reminders.alarm(alarm.name)).then((handled) => handled || travel.alarm(alarm.name));
+  else return focus.alarm(alarm.name).then((handled) => handled || outbox.alarm(alarm.name)).then((handled) => handled || followUps.alarm(alarm.name)).then((handled) => handled || reminders.alarm(alarm.name)).then((handled) => handled || travel.alarm(alarm.name)).catch(() => {});
 });
 native.notifications?.onClicked.addListener((id: string) => {
   if (id.startsWith("spark-send:")) { void native.notifications.clear(id); void openApp(); return; }

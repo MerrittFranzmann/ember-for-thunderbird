@@ -44,6 +44,13 @@ export class ReminderService {
         events = view.events;
         // Thunderbird's own calendars (Google's and others) already have Thunderbird's reminders: not twice.
         plan = planReminders(events.filter((e: any) => !String(e.accountId || "").startsWith("cal:")), now, setting);
+        // An account that couldn't be read this time keeps the reminders it had (a timeout isn't a cancellation).
+        const failed = new Set((view.errors || []).map((e: any) => e?.accountId).filter(Boolean));
+        if (failed.size) {
+          const planned = new Set(plan.map((r) => r.key));
+          const before = Object.values(await this.read<Record<string, Reminder>>("reminderPlan", {}));
+          plan.push(...before.filter((r) => r.accountId && failed.has(r.accountId) && !planned.has(r.key) && r.start > now - LATE_LIMIT));
+        }
       } catch (e: any) { errorLog.add(`calendar: ${e?.message || e}`); return; }
     }
     await this.planBriefs(briefs ? planBriefs(events, now, await this.myAddresses()) : [], now);

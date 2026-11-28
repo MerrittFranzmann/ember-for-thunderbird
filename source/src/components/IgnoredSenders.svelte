@@ -3,7 +3,7 @@
   import { store } from "../lib/store.svelte";
   import { composer } from "../lib/compose.svelte";
   import { IGNORE_RULE, type SenderSummary, type Unsubscribe } from "../lib/ignored-senders";
-  import { fullDate, listDate } from "../lib/format";
+  import { escapeHtml, fullDate, listDate } from "../lib/format";
   import Avatar from "./Avatar.svelte";
   import Icon from "./Icon.svelte";
 
@@ -19,7 +19,11 @@
       if (how === "failed") return;
       if (how === "email" && sender.unsubscribe.mailto) {
         composer.openNew([{ name: "", email: sender.unsubscribe.mailto.to }]);
-        if (composer.draft) composer.draft.subject = sender.unsubscribe.mailto.subject;
+        // The list's own subject and body (some list servers act on a command in the body).
+        if (composer.draft) {
+          composer.draft.subject = sender.unsubscribe.mailto.subject;
+          composer.draft.html = `<div>${escapeHtml(sender.unsubscribe.mailto.body).replace(/\n/g, "<br>")}</div>`;
+        }
         composer.chooseSignature("none");
       }
       const archived = archive ? await store.archiveSender(sender.address, true) : 0;
