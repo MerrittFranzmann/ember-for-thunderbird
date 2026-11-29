@@ -37,7 +37,7 @@ async function printMessage(h: MessageHeader, loaded: Loaded, allowRemote: boole
       if (!a.contentId || !usesCid(html, a.contentId)) continue;
       try { cid.set(cidOf(a.contentId), await inlineImage(api, h, a)); } catch { /* the image is left out */ }
     }
-    body = { html: printBody(prepareHtml(html, { allowRemote, cid, standardizeText: store.settings.standardizeEmailText }).srcdoc) };
+    body = { html: printBody(prepareHtml(html, { allowRemote, blockTrackers: store.settings.blockTrackers, cid, standardizeText: store.settings.standardizeEmailText }).srcdoc) };
   } else body = { text: current.text ?? bodies.text ?? "" };
   const attachments = loaded.atts.filter((a) => isFileAttachment(a) && !(html && usesCid(html, a.contentId))).map((a) => ({ name: a.name || "attachment", size: a.size || 0 }));
   return { from: h.author, to: h.recipients || [], cc: h.ccList || [], date: h.date, attachments, body };

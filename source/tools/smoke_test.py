@@ -29,6 +29,9 @@ def main():
             'import {rolldown} from "rolldown"; const b=await rolldown({input:"src/lib/body.ts"}); '
             'await b.write({file:"dist/body-test.js",format:"es"}); await b.close();'], cwd=ROOT, check=True)
         subprocess.run(['node', '--input-type=module', '-e',
+            'import {rolldown} from "rolldown"; const b=await rolldown({input:"src/lib/trackers.ts"}); '
+            'await b.write({file:"dist/trackers-test.js",format:"es"}); await b.close();'], cwd=ROOT, check=True)
+        subprocess.run(['node', '--input-type=module', '-e',
             'import {rolldown} from "rolldown"; const b=await rolldown({input:"tools/smoke/cache-probe.ts"}); '
             'await b.write({file:"dist/cache-test.js",format:"es"}); await b.close();'], cwd=ROOT, check=True)
         client = spark.connect()

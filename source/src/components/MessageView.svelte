@@ -27,6 +27,7 @@
   import { untrack } from "svelte";
   import { groupsOf, INBOX_LABEL } from "../lib/inboxes";
   import { perf } from "../lib/perf-recorder";
+  import { trackerSummary } from "../lib/trackers";
 
   let {
     msg,
@@ -147,10 +148,15 @@
   let prepared = $derived.by(() => {
     if (!bodies?.html) return null;
     // Inline images are applied by HtmlFrame, so arriving images never rebuild the document.
-    return prepareHtml(historyParts.current.html || bodies.html, { allowRemote: allowRemote || store.settings.loadRemoteImages, standardizeText: store.settings.standardizeEmailText });
+    return prepareHtml(historyParts.current.html || bodies.html, { allowRemote: allowRemote || store.settings.loadRemoteImages, blockTrackers: store.settings.blockTrackers, standardizeText: store.settings.standardizeEmailText });
   });
 
   let historyParts = $derived(splitMessageHistory(bodies || {}));
+  /** "Ember blocked 2 trackers from Mailchimp", when this email had any. */
+  const trackersText = $derived.by(() => {
+    const found = prepared?.trackers || [];
+    return found.length ? `Ember blocked ${found.length === 1 ? "a tracker" : `${found.length} trackers`} from ${trackerSummary(found)}` : "";
+  });
   const inviteOnly = $derived(!!full && !bodies?.text?.trim() && (!bodies?.html || !!prepared?.empty) && calendarBodies(full).length > 0);
 
   let visibleAtts = $derived.by(() => {
@@ -303,6 +309,7 @@
     </span>
     <span class="when">
       {#if msg.flagged}<span class="pinned"><Icon name="pin" size={13} stroke={2} /></span>{/if}
+      {#if expanded && trackersText}<span class="trackers" role="img" title={trackersText} aria-label={trackersText}><Icon name="shieldCheck" size={13} stroke={2} /></span>{/if}
       {expanded ? fullDate(msg.date) : listDate(msg.date)}
     </span>
   </button>
@@ -319,6 +326,7 @@
         <dt>Date</dt><dd>{new Date(msg.date).toLocaleString()}</dd>
         {#if msg.folder}<dt>Folder</dt><dd>{msg.folder.name}</dd>{/if}
         <dt>Subject</dt><dd>{msg.subject}</dd>
+        {#if trackersText}<dt>Trackers</dt><dd>{trackersText}.</dd>{/if}
         {#if senderInbox}
           <dt>Group</dt>
           <dd><label class="sender-group">Always put this sender in
@@ -376,7 +384,7 @@
           <HtmlFrame srcdoc={prepared.srcdoc} cid={cidMap} {dark} darkStyle={store.settings.emailDarkMode === "paper" ? "paper" : prepared.darkStyle} title="Message from {displayName(msg.author)}" />
         {/key}
       {:else if bodies?.text !== undefined}
-        <div class="plain">{@html textToHtml((historyParts.current.text ?? bodies.text).replace(/\s+$/, ""))}</div>
+        <div class="plain">{@html textToHtml((historyParts.current.text ?? bodies.text).replace(/\s+$/, ""), { cleanLinks: store.settings.blockTrackers })}</div>
       {:else if bodies?.html}
         <div class="skeleton"><span></span></div>
       {:else}
@@ -560,6 +568,10 @@
   }
   .pinned {
     color: var(--star);
+  }
+  .trackers {
+    display: inline-flex;
+    color: var(--text-3);
   }
   .tools {
     position: absolute;

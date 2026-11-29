@@ -28,6 +28,7 @@ import { attachmentWarnings, type ThreadFile } from "./attachment-promises";
 import { OutboxStore } from "./outbox-store";
 import { queueId, sendTimeText, type QueuedEmail } from "./outbox";
 import { inlineImage } from "./inline-images";
+import { stripTrackers } from "./trackers";
 
 export type ComposeMode = "new" | "reply" | "replyAll" | "forward" | "draft";
 
@@ -212,7 +213,9 @@ class Composer {
 
   private quote(h: MessageHeader, full: MessagePart, forward: boolean): string {
     const b = extractBodies(full);
-    const inner = b.html !== undefined ? bodyInner(b.html) : textToHtml(b.text || "").replace(/\n/g, "<br>");
+    const quoted = b.html !== undefined ? bodyInner(b.html) : textToHtml(b.text || "").replace(/\n/g, "<br>");
+    // The original's tracking pictures would tell its sender each time someone reads the reply or forward.
+    const inner = store.settings.blockTrackers ? stripTrackers(quoted) : quoted;
     if (forward) {
       const rows = [
         ["From", h.author],

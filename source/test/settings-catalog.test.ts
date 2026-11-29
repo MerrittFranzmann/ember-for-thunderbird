@@ -11,7 +11,7 @@ describe("the settings catalog", () => {
   it("finds settings by any of their words, all words required", () => {
     expect(searchSettings("undo").map((s) => s.id)).toContain("undoSend");
     expect(searchSettings("dark").map((s) => s.id)).toEqual(["theme", "emailDarkMode"]);
-    expect(searchSettings("tracking pixels").map((s) => s.id)).toEqual(["loadRemoteImages"]);
+    expect(searchSettings("tracking pixels").map((s) => s.id)).toEqual(["blockTrackers", "loadRemoteImages"]);
     expect(searchSettings("token").map((s) => s.id)).toEqual(["aiSort"]);
     expect(searchSettings("chatgpt").map((s) => s.id)).toEqual(["agentAccess", "emailLinks"]);
     expect(searchSettings("zebra")).toEqual([]);

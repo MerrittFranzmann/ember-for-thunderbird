@@ -13,7 +13,7 @@
   perf.record("history.open", { fallback: untrack(() => fallback) });
   let allowRemote = $state(false);
   let closeButton: HTMLButtonElement;
-  let prepared = $derived(history.history.html ? prepareHtml(history.history.html, { allowRemote: allowRemote || store.settings.loadRemoteImages, cid: history.cid }) : null);
+  let prepared = $derived(history.history.html ? prepareHtml(history.history.html, { allowRemote: allowRemote || store.settings.loadRemoteImages, blockTrackers: store.settings.blockTrackers, cid: history.cid }) : null);
   $effect(() => { history; allowRemote = false; tick().then(() => closeButton?.focus()); });
 </script>
 

@@ -10,6 +10,7 @@
   import Icon from "./Icon.svelte";
   import HtmlFrame from "./HtmlFrame.svelte";
   import { holdQuotedRemote, prepareHtml, releaseQuotedRemote } from "../lib/body";
+  import { stripTrackers } from "../lib/trackers";
   import { accessOf, sharedLinks } from "../lib/shared-links";
   import { sendLaterChoices, sendTimeText } from "../lib/outbox";
 
@@ -80,14 +81,16 @@
   let sigName = $state("");
 
   let d = $derived(composer.draft);
-  let quotePrepared = $derived(d?.quoteHtml && showQuote ? prepareHtml(d.quoteHtml, { allowRemote: store.settings.loadRemoteImages }).srcdoc : "");
+  let quotePrepared = $derived(d?.quoteHtml && showQuote ? prepareHtml(d.quoteHtml, { allowRemote: store.settings.loadRemoteImages, blockTrackers: store.settings.blockTrackers }).srcdoc : "");
   const titles: Record<string, string> = { new: "New message", reply: "Reply", replyAll: "Reply all", forward: "Forward", draft: "Draft" };
 
   // Fill the editor once per draft, then let contenteditable own its content.
   $effect(() => {
     if (!editor || !d || initialized) return;
     initialized = true;
-    const held = store.settings.loadRemoteImages ? { html: d.html, held: 0 } : holdQuotedRemote(d.html);
+    // A reopened draft's quote shows in this live page: its trackers would report the email read again.
+    const html = store.settings.blockTrackers ? stripTrackers(d.html, { links: false }) : d.html;
+    const held = store.settings.loadRemoteImages ? { html, held: 0 } : holdQuotedRemote(html);
     heldImages = held.held;
     editor.innerHTML = held.html;
     initialHtml = editor.innerHTML;

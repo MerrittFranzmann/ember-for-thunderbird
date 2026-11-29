@@ -60,6 +60,8 @@ export interface Settings extends FocusSettings, LockSettings {
   minimizeCompose: boolean;
   groupConversations: boolean;
   loadRemoteImages: boolean;
+  /** Block tracking pictures and clean tracking from links (trackers.ts), even when pictures load. */
+  blockTrackers: boolean;
   attachmentApprovedOnly: boolean;
   approvedAttachmentDomains: string[];
   sidebarExpanded: Record<string, boolean>;
@@ -173,6 +175,7 @@ const DEFAULT_SETTINGS: Settings = {
   minimizeCompose: true,
   groupConversations: true,
   loadRemoteImages: true,
+  blockTrackers: true,
   attachmentApprovedOnly: true,
   approvedAttachmentDomains: [],
   sidebarExpanded: { inbox: true },
@@ -314,7 +317,7 @@ export class Store {
       view: this.view.kind, loadedMessages: this.dataset.size, conversations: this.conversations.length, listRows: this.items.length,
       readerOpen: this.readerOpen, threadMessages: document.querySelectorAll(".thread .msg").length, frames: document.querySelectorAll("iframe").length, domNodes: document.getElementsByTagName("*").length,
       cache: { phase: this.cacheStatus.phase, saved: this.cacheStatus.saved, failed: this.cacheStatus.failed, failures: this.cacheStatus.failures },
-      settings: { loadRemoteImages: this.settings.loadRemoteImages, groupConversations: this.settings.groupConversations, autoMarkRead: this.settings.autoMarkRead, theme: this.settings.theme },
+      settings: { loadRemoteImages: this.settings.loadRemoteImages, blockTrackers: this.settings.blockTrackers, groupConversations: this.settings.groupConversations, autoMarkRead: this.settings.autoMarkRead, theme: this.settings.theme },
       accounts: this.accounts.map((node) => node.account.type),
       errors: (await errorLog.read()).slice(0, 20).map((e: any) => (typeof e?.text === "string" ? { ...e, text: redactText(e.text) } : e)),
     }, background);

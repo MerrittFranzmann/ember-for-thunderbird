@@ -8,6 +8,7 @@ import { escapeHtml } from "./format";
 import { perf } from "./perf-recorder";
 import { darkStyleOf, type DarkStyle } from "./email-dark";
 import { standardizeText, STANDARD_TEXT_CSS } from "./email-text";
+import { blockTrackers, cleanLink } from "./trackers";
 
 export interface Bodies {
   html?: string;
@@ -76,7 +77,7 @@ export function makeSnippet(b: Bodies, max = 220): string {
 const URL_RE = /\b((?:https?:\/\/|mailto:|www\.)[^\s<>"']+[^\s<>"'.,;:!?)\]])/gi;
 
 /** Plain text → safe HTML with clickable links and dimmed quote blocks. */
-export function textToHtml(text: string): string {
+export function textToHtml(text: string, opts: { cleanLinks?: boolean } = {}): string {
   const lines = text.replace(/\r\n/g, "\n").split("\n");
   const out: string[] = [];
   let quoteDepth = 0;
@@ -92,7 +93,7 @@ export function textToHtml(text: string): string {
       quoteDepth--;
     }
     const content = m ? line.slice(m[1].length) : line;
-    out.push(linkify(content) + "\n");
+    out.push(linkify(content, opts) + "\n");
   }
   while (quoteDepth-- > 0) out.push("</blockquote>");
   return out.join("");
@@ -100,11 +101,12 @@ export function textToHtml(text: string): string {
 
 /** Plain text → escaped HTML with its links clickable. Links are found in the raw text (found after
  *  escaping, "<https://x/a>" linked to "https://x/a&gt" ). */
-export function linkify(raw: string): string {
+export function linkify(raw: string, opts: { cleanLinks?: boolean } = {}): string {
   let out = "", last = 0;
   for (const m of raw.matchAll(URL_RE)) {
     const u = m[0], at = m.index ?? 0;
-    const href = u.startsWith("www.") ? "https://" + u : u;
+    const plain = u.startsWith("www.") ? "https://" + u : u;
+    const href = opts.cleanLinks ? cleanLink(plain) : plain;
     out += escapeHtml(raw.slice(last, at)) + `<a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">${escapeHtml(u)}</a>`;
     last = at + u.length;
   }
@@ -119,6 +121,8 @@ export interface PreparedHtml {
   hasQuotes?: boolean;
   /** No text and nothing to see (Outlook's meeting responses often have an empty HTML body). */
   empty?: boolean;
+  /** Who each blocked tracking picture reported to (one entry per picture; empty when none or not blocking). */
+  trackers?: string[];
 }
 
 const REMOTE_RE = /^(https?:)?\/\//i;
@@ -134,7 +138,7 @@ const REMOTE_CSS = /(?:url|image-set)\(\s*['"]?\s*(https?:)?\/\//i;
  */
 export function prepareHtml(
   html: string,
-  opts: { allowRemote: boolean; cid?: Map<string, string>; dark?: boolean; extraCss?: string; hideQuotes?: boolean; standardizeText?: boolean },
+  opts: { allowRemote: boolean; blockTrackers?: boolean; cid?: Map<string, string>; dark?: boolean; extraCss?: string; hideQuotes?: boolean; standardizeText?: boolean },
 ): PreparedHtml {
   const done = perf.span("spark.prepare-html", { kb: Math.round(html.length / 1024) });
   // Splitting history is a second full parse; only pay for it when quotes are hidden.
@@ -152,6 +156,8 @@ export function prepareHtml(
     if (REMOTE_RE.test(href)) hasRemote = true;
     l.remove(); // external stylesheets are remote content; never load them
   });
+  // Before remote pictures are counted: an email whose only remote pictures are trackers has nothing to load.
+  const trackers = opts.blockTrackers ? blockTrackers(doc) : [];
 
   const all = doc.querySelectorAll("*");
   for (const el of Array.from(all)) {
@@ -212,6 +218,8 @@ export function prepareHtml(
     `<meta http-equiv="Content-Security-Policy" content="${csp}">` +
     // Light stays light; in dark mode the frame's colour scheme lets the email's own dark rules apply.
     `<meta name="color-scheme" content="light dark">` +
+    // Pictures and links never tell the sender's servers where they were opened from.
+    `<meta name="referrer" content="no-referrer">` +
     `<base target="_blank">` +
     `<style>${BASE_EMAIL_CSS}${opts.extraCss || ""}</style>`;
 
@@ -228,7 +236,7 @@ export function prepareHtml(
   const srcdoc = `<!doctype html><html><head><meta charset="utf-8">${headExtra}${head}</head><body ${bodyAttrs}>${body}</body></html>`;
   done();
   return {
-    srcdoc, hasRemote, darkStyle, empty,
+    srcdoc, hasRemote, darkStyle, empty, trackers,
     get hasQuotes() { return !!(separated || splitHtmlHistory(html)).history; },
   };
 }
