@@ -25,6 +25,9 @@
   let initialized = false;
   let confirmDiscard = $state(false);
   let initialHtml = "";
+  /** The recipients and subject as the draft opened: changing only those (a forward addressed) is work too. */
+  let initialFields = "";
+  const fieldsOf = (x: NonNullable<typeof d>) => JSON.stringify([x.to, x.cc, x.bcc, x.subject].map((v) => (Array.isArray(v) ? v.map((a) => a.email.toLowerCase()) : v)));
   /** Remote images in a reopened draft's quoted mail, parked while "Always load remote images" is off. */
   let heldImages = $state(0);
   function showHeldImages() {
@@ -58,10 +61,19 @@
     laterChoices = sendLaterChoices();
     laterValue = localInput(Date.now() + 3600000);
   }
+  // Text typed in a recipient field that isn't an address yet ("Bob"): sending would silently leave it out.
+  let pendingTo = $state(""), pendingCc = $state(""), pendingBcc = $state("");
+  function unfinished(): boolean {
+    const left = pendingTo || pendingCc || pendingBcc;
+    if (left) composer.error = `“${left}” isn't a whole email address yet. Pick a suggestion or type the full address.`;
+    return !!left;
+  }
+  function trySend(run: () => unknown) { if (!unfinished()) void run(); }
+
   function sendLater(at: number) {
     if (!(at > Date.now() + 30000)) { store.toast({ text: "Pick a time in the future.", kind: "info" }); return; }
     laterOpen = false;
-    void composer.send(false, at);
+    trySend(() => composer.send(false, at));
   }
   const dayText = (n: number) => (n === 7 ? "1 week" : n === 1 ? "1 day" : `${n} days`);
   let sigNaming = $state(false);
@@ -79,6 +91,7 @@
     heldImages = held.held;
     editor.innerHTML = held.html;
     initialHtml = editor.innerHTML;
+    initialFields = fieldsOf(d);
     checkLinksSoon();
     composer.getEditorHtml = () => releaseQuotedRemote(editor?.innerHTML || "");
     const focusTo = !d.to.length;
@@ -373,7 +386,7 @@
     if (mod && e.key === "Enter") {
       e.preventDefault();
       // With "Before you send" open, ⌘↵ again sends anyway.
-      if (composer.review) composer.sendAnyway(); else composer.send();
+      trySend(() => (composer.review ? composer.sendAnyway() : composer.send()));
     } else if (mod && e.key.toLowerCase() === "s") {
       e.preventDefault();
       composer.saveDraft();
@@ -399,7 +412,7 @@
   }
 
   function discard(force = false) {
-    const dirty = (editor?.innerHTML || "") !== initialHtml || !!d?.files.length || !!d?.restored;
+    const dirty = (editor?.innerHTML || "") !== initialHtml || !!d?.files.length || !!d?.restored || (!!d && fieldsOf(d) !== initialFields) || !!(pendingTo || pendingCc || pendingBcc);
     if (dirty && !force) {
       confirmDiscard = true;
       return;
@@ -484,14 +497,14 @@
       {/if}
 
       <div class="to-row" class:has-cc-toggle={!d.showCc}>
-        <RecipientInput id="c-to" label="To" bind:value={d.to} autofocus={!d.to.length} />
+        <RecipientInput id="c-to" label="To" bind:value={d.to} bind:pending={pendingTo} autofocus={!d.to.length} />
         {#if !d.showCc}
           <button class="cc-toggle" onclick={() => d && (d.showCc = true)}>Cc/Bcc</button>
         {/if}
       </div>
       {#if d.showCc}
-        <RecipientInput id="c-cc" label="Cc" bind:value={d.cc} />
-        <RecipientInput id="c-bcc" label="Bcc" bind:value={d.bcc} />
+        <RecipientInput id="c-cc" label="Cc" bind:value={d.cc} bind:pending={pendingCc} />
+        <RecipientInput id="c-bcc" label="Bcc" bind:value={d.bcc} bind:pending={pendingBcc} />
       {/if}
       <div class="field">
         <label class="lbl" for="c-subj">Subject</label>
@@ -628,7 +641,7 @@
       {/if}
 
       <footer class="foot">
-        <button class="pill primary send" onclick={() => composer.send()} disabled={!!composer.busy || composer.checking}>
+        <button class="pill primary send" onclick={() => trySend(() => composer.send())} disabled={!!composer.busy || composer.checking}>
           <Icon name="send" size={16} stroke={2} />
           {composer.busy === "sending" ? "Sending…" : composer.checking ? "Checking…" : "Send"}
         </button>

@@ -29,20 +29,28 @@
 
   $effect(() => { setTimeout(() => dialog?.querySelector<HTMLInputElement>(d.mode === "new" && !d.title ? ".quick input" : ".title")?.focus(), 30); });
 
-  /** Moving the start keeps the length. */
+  /** Moving the start keeps the length: in calendar days and clock time, so a span across a clock change
+   *  (a 23- or 25-hour day) doesn't lose or gain a day. */
   function moveStart(date: string, time: string) {
-    const before = d.allDay ? localTime(d.startDate) : localTime(d.startDate, d.startTime);
-    const length = (d.allDay ? localTime(d.endDate) : localTime(d.endDate, d.endTime)) - before;
+    const dayNumber = (text: string) => { const [y, m, dd] = text.split("-").map(Number); return Date.UTC(y, m - 1, dd) / 86400000; };
+    const minutesOf = (text: string) => { const [h, m] = (text || "0:0").split(":").map(Number); return h * 60 + m; };
+    const days = Math.max(0, dayNumber(d.endDate) - dayNumber(d.startDate));
+    const minutes = d.allDay ? 0 : minutesOf(d.endTime) - minutesOf(d.startTime);
     d.startDate = date; d.startTime = time;
-    const after = new Date((d.allDay ? localTime(date) : localTime(date, time)) + Math.max(0, length));
-    d.endDate = ymd(after);
-    if (!d.allDay) d.endTime = hm(after);
+    const [y, m, dd] = date.split("-").map(Number);
+    if (d.allDay) { d.endDate = ymd(new Date(y, m - 1, dd + days)); return; }
+    const end = new Date(y, m - 1, dd + days, 0, minutesOf(time) + minutes);
+    const start = localTime(date, time);
+    if (end.getTime() < start) end.setTime(start);
+    d.endDate = ymd(end); d.endTime = hm(end);
   }
   function applyQuick() {
     const text = quick.trim();
     if (!text) return;
     const parsed = quickAdd(text, new Date());
-    const start = new Date(parsed.start), end = new Date(parsed.allDay ? parsed.end - 86400000 : parsed.end);
+    // An all-day end is the next midnight: the day before it is the last day (a calendar day, not 24 hours).
+    const start = new Date(parsed.start), end = new Date(parsed.end);
+    if (parsed.allDay) end.setDate(end.getDate() - 1);
     Object.assign(d, { title: parsed.title, location: parsed.location || d.location, allDay: parsed.allDay, startDate: ymd(start), startTime: hm(start), endDate: ymd(end), endTime: hm(end) });
     if (parsed.allDay) { d.showAs = "Free"; d.reminder = -1; }
     quick = "";
@@ -59,7 +67,8 @@
     const result = await calendar.save($state.snapshot(d) as EventDraft);
     if (!result.ok) { problem = result.message; return; }
     if (result.message) store.toast({ text: result.message, kind: "success" });
-    if (store.view.kind === "calendar" && result.start) calendar.show(calendar.mode === "year" ? "week" : calendar.mode, result.start);
+    // (Not for a whole series: its start is the first occurrence, maybe years back.)
+    if (store.view.kind === "calendar" && result.start && !d.series) calendar.show(calendar.mode === "year" ? "week" : calendar.mode, result.start);
   }
   // ---- Availability (Find a time): the user and the invitees on the event's day, and times everyone's free ----
   const wanted = $derived(d.allDay || !calendar.canFindTime ? [] : d.invitees.map((p) => p.email.trim().toLowerCase()).filter((e) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)));

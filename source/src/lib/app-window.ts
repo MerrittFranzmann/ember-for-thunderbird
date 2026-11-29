@@ -35,14 +35,15 @@ export class AppWindow {
     void Promise.resolve(this.native.windows.update(window.id, { focused: true, ...(window.state === "minimized" ? { state: "normal" } : {}) })).catch(() => {});
   }
 
-  /** `minimized`: reopen it minimized (after an update, when it was). */
-  async showSpark({ minimized = false } = {}) {
+  /** `minimized`: reopen it minimized (after an update, when it was). `keepThunderbird`: leave Thunderbird's
+   *  own window as it is (the user was working in it). */
+  async showSpark({ minimized = false, keepThunderbird = false } = {}) {
     const existing = await this.sparkWindow();
     // One Ember at a time: tabs (e.g. from the Spaces button) hand over to the window.
     const tabs = await this.native.tabs.query({}).catch(() => []);
     const strays = tabs.filter((t: any) => this.isApp(t.url) && t.windowId !== existing?.id).map((t: any) => t.id);
     if (strays.length) await this.native.tabs.remove(strays).catch(() => {});
-    void Promise.resolve(this.only?.hideThunderbird()).catch(() => {});
+    if (!keepThunderbird) void Promise.resolve(this.only?.hideThunderbird()).catch(() => {});
     if (existing) {
       if (this.only) void Promise.resolve(this.only.focusSpark()).catch(() => this.focus(existing));
       else this.focus(existing);

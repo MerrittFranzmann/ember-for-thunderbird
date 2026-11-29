@@ -4,6 +4,15 @@
 // headers and attaches forwarded files. (No imports from page modules: the background bundles this file.)
 
 /** Whether an email can go without a compose window (new mail, a draft that isn't a reply). */
+/**
+ * Whether a body carries pictures of its own (a pasted screenshot, a quoted email's inline images): data: URLs.
+ * Only Thunderbird's composer turns those into attached images; sent without it (messages.sendMessage,
+ * sparkSend) they went out as data: URLs, which Gmail and Outlook show as broken images.
+ */
+export function carriesPictures(body: string | undefined): boolean {
+  return /<img\b[^>]*\bsrc\s*=\s*["']?\s*data:/i.test(body || "") || /\bbackground\s*=\s*["']?\s*data:/i.test(body || "");
+}
+
 export function windowFree(mode: string, threaded: boolean | undefined): boolean {
   return mode === "new" || (mode === "draft" && !threaded);
 }

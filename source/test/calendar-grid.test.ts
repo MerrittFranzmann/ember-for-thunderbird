@@ -19,6 +19,9 @@ describe("ranges and titles", () => {
     expect(rangeFor("month", MON, 0)).toEqual({ start: at(2026, 11, 1), end: at(2026, 12, 6) });
     // Starting Monday it needs six (Oct 26 – Dec 6).
     expect(rangeFor("month", MON, 1)).toEqual({ start: at(2026, 10, 26), end: at(2026, 12, 7) });
+    // A month with a clock change is an hour short or long: still five weeks when five fit.
+    const nov24 = rangeFor("month", new Date(2024, 10, 15).getTime(), 0);
+    expect(Math.round((+nov24.end - +nov24.start) / 86400000)).toBe(35);
     expect(rangeFor("year", MON, 0)).toEqual({ start: at(2026, 1, 1), end: at(2027, 1, 1) });
   });
   it("steps by the mode, keeping months valid", () => {

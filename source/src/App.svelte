@@ -188,7 +188,7 @@
       void store.switchToThunderbird();
       return;
     }
-    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "z" && !isTyping(e.target) && !composer.open) {
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "z" && !isTyping(e.target) && !composer.open && !calendar.editor) {
       // Undo the last action (archive, delete, move, pin, read/unread). In text fields Ctrl+Z stays text undo.
       e.preventDefault();
       void store.undo();

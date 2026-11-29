@@ -156,6 +156,13 @@ describe("making and changing events", () => {
     expect(ewsUpdateEventRequest("EV1", { recurrence: null }, { series: true })).toContain('<t:RecurringMasterItemId OccurrenceId="EV1"/>');
     expect(ewsUpdateEventRequest("EV1", { reminder: 30 })).toContain('SendMeetingInvitationsOrCancellations="SendToNone"');
     expect(() => ewsUpdateEventRequest("EV1", {})).toThrow(/Nothing/);
+    // Invitees change: required and optional lists together (optional people stay optional; anyone removed goes).
+    const people = ewsUpdateEventRequest("EV1", { attendees: [{ name: "Carol", email: "carol@x.test" }, { name: "Bob", email: "bob@x.test", optional: true }] });
+    expect(people).toMatch(/<t:RequiredAttendees>.*carol@x\.test.*<\/t:RequiredAttendees>/s);
+    expect(people).toMatch(/<t:OptionalAttendees>.*bob@x\.test.*<\/t:OptionalAttendees>/s);
+    expect(ewsUpdateEventRequest("EV1", { attendees: [{ name: "Carol", email: "carol@x.test" }] })).toContain('<t:DeleteItemField><t:FieldURI FieldURI="calendar:OptionalAttendees"/></t:DeleteItemField>');
+    // Characters XML can't carry are dropped (Exchange refused the whole request).
+    expect(ewsUpdateEventRequest("EV1", { subject: "Board\u000b prep" })).toContain("<t:Subject>Board prep</t:Subject>");
   });
   it("deletes quietly, or cancels with a note", () => {
     expect(ewsDeleteEventRequest("EV1")).toContain('<m:DeleteItem DeleteType="MoveToDeletedItems" SendMeetingCancellations="SendToNone"><m:ItemIds><t:ItemId Id="EV1"/></m:ItemIds>');

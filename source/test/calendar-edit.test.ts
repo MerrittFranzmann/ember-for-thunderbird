@@ -65,7 +65,22 @@ describe("changing events", () => {
     single.repeat = "monthly";
     expect(draftChanges(single, ZONE).changes).toEqual({ recurrence: { kind: "monthly", start: "2026-11-17" }, timeZone: ZONE });
   });
+  it("moves a weekly series' pattern when the whole series moves to another day", () => {
+    const draft = draftFromEvent(meeting, ME);
+    draft.repeat = "weekly"; draft.original!.repeat = "weekly"; draft.series = true;
+    draft.startDate = draft.endDate = "2026-11-20";
+    expect(draftChanges(draft, ZONE).changes).toMatchObject({ recurrence: { kind: "weekly", start: "2026-11-20" } });
+  });
+  it("refuses an all-day event whose last day is before its first", () => {
+    const draft = draftFromEvent({ ...meeting, allDay: true, start: "2026-11-17T00:00:00", end: "2026-11-18T00:00:00" }, ME);
+    draft.startDate = "2026-11-17"; draft.endDate = "2026-11-16";
+    expect(draftProblem(draft)).toBe("The event ends before it starts.");
+    draft.endDate = "2026-11-17";
+    expect(draftProblem(draft)).toBe("");
+  });
   it("names Exchange's time zone", () => {
+    expect(windowsZone("Europe/Stockholm")).toBe("W. Europe Standard Time");
+    expect(windowsZone("Asia/Jerusalem")).toBe("Israel Standard Time");
     expect(windowsZone("America/New_York")).toBe("Eastern Standard Time");
     expect(windowsZone("Mars/Base")).toBe("");
   });

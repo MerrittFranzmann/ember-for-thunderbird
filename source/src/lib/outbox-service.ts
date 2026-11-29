@@ -3,7 +3,7 @@
 // its follow-up reminder); one Thunderbird couldn't send stays, marked, with a notification. An email that
 // was being sent when Thunderbird quit is never sent again by itself: it may have gone.
 import { OutboxStore } from "./outbox-store";
-import { closeComposeTab, openComposeTab, sendThreaded, windowFree } from "./delivery";
+import { carriesPictures, closeComposeTab, openComposeTab, sendThreaded, windowFree } from "./delivery";
 import { followUpFor, type FollowUp } from "./follow-ups";
 import type { QueuedEmail } from "./outbox";
 
@@ -122,9 +122,11 @@ export class OutboxService {
       ?? (!email.related?.mid && email.related?.id !== undefined && email.queuedAt >= this.startedAt ? await native.messages.get(email.related.id).catch(() => undefined) : undefined);
     if (email.mode === "forward" && !related) throw new Error("the forwarded email isn't in Thunderbird any more");
     let sent: any;
-    if (windowFree(email.mode, email.threaded) && typeof native.messages.sendMessage === "function") {
+    // Pictures in the body need Thunderbird's composer to go as attached images (see carriesPictures).
+    const pictures = carriesPictures(email.details?.body);
+    if (!pictures && windowFree(email.mode, email.threaded) && typeof native.messages.sendMessage === "function") {
       sent = await native.messages.sendMessage(email.details, { mode: "sendNow" });
-    } else if (related && (sent = await sendThreaded(native, email.mode, related.id, email.details, email.threaded))) {
+    } else if (!pictures && related && (sent = await sendThreaded(native, email.mode, related.id, email.details, email.threaded))) {
       // Sent without Thunderbird's composer (no window over whatever the user is doing).
     } else {
       // Without the email it answers, a reply still goes (as a new email with the same text and subject).

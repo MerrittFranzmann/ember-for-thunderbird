@@ -25,6 +25,14 @@ describe("sending without unnecessary Thunderbird windows", () => {
     expect(mocks.api.messages.sendMessage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ identityId: "identity", to: ["Recipient <recipient@example.org>"], subject: "A plan", body: expect.stringContaining("Test content") }), { mode: "sendNow" });
     expect(mocks.api.compose.beginNew).not.toHaveBeenCalled(); expect(mocks.api.windows.update).not.toHaveBeenCalled();
   });
+  it("sends a pasted picture through Thunderbird's composer, which attaches it (sent without, it was a data: URL)", async () => {
+    composer.getEditorHtml = () => '<p>See <img src="data:image/png;base64,iVBORw0KGgo="></p>';
+    composer.openNew(to); composer.draft!.subject = "Screenshot";
+    expect(await composer.send()).toBe(true);
+    expect(mocks.api.messages.sendMessage).not.toHaveBeenCalled();
+    expect(mocks.api.compose.beginNew).toHaveBeenCalledOnce();
+    expect(mocks.api.compose.sendMessage).toHaveBeenCalledOnce();
+  });
   it("requests the optional-only permission before sending and avoids silent native fallback on denial", async () => {
     mocks.state.background = false; mocks.api.permissions.request.mockResolvedValueOnce(false);
     composer.openNew(to); const draft = composer.draft;
@@ -126,5 +134,21 @@ describe("sending without unnecessary Thunderbird windows", () => {
   });
   it("can enable window-free sending from Settings without sending email", async () => {
     mocks.state.background = false; expect(await sendSettings.enable()).toBe(true); expect(sendSettings.enabled).toBe(true); expect(mocks.api.messages.sendMessage).not.toHaveBeenCalled();
+  });
+});
+
+describe("the From address for a reply", () => {
+  it("is the address it was sent to in the account it arrived in, To before Cc", () => {
+    const saved = mocks.store.identities;
+    mocks.store.identities = [
+      { id: "work", accountId: "work", name: "Me", email: "me@work.example" },
+      { id: "home", accountId: "home", name: "Me", email: "me@home.example" },
+      { id: "home-copy", accountId: "imap", name: "Me", email: "me@home.example" },
+    ] as any;
+    const h = (accountId: string, props: any) => ({ id: 1, author: "Pal <pal@x.example>", subject: "Hi", recipients: [], ccList: [], bccList: [], folder: { id: `${accountId}://Inbox`, accountId }, ...props }) as any;
+    expect(composer.defaultIdentityFor(h("home", { recipients: ["me@home.example"], ccList: ["me@work.example"] }))?.id).toBe("home");
+    expect(composer.defaultIdentityFor(h("imap", { recipients: ["me@home.example"] }))?.id).toBe("home-copy");
+    expect(composer.defaultIdentityFor(h("home", { recipients: ["list@x.example"], ccList: ["me@work.example"] }))?.id).toBe("work");
+    mocks.store.identities = saved;
   });
 });

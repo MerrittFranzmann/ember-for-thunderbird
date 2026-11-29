@@ -30,7 +30,8 @@ export interface EventDraft {
   /** Minutes before; -1 for none. */
   reminder: number;
   showAs: ShowAs;
-  invitees: Addr[];
+  /** People invited (`optional`: an optional attendee, kept optional when the list changes). */
+  invitees: (Addr & { optional?: boolean })[];
   /** The email it was made from. */
   fromEmail?: { subject: string; link?: string };
   /** The event as it was (edits change only what differs). */
@@ -40,7 +41,7 @@ export interface EventDraft {
 /** What the Experiment's createEvent / updateEvent take. */
 export interface EwsEvent {
   subject: string; location: string; body: string; start: string; end: string; allDay: boolean; freeBusy: ShowAs;
-  reminder: number; attendees: { name: string; email: string }[]; recurrence: { kind: Exclude<Repeat, "none">; start: string } | null; timeZone: string;
+  reminder: number; attendees: { name: string; email: string; optional?: boolean }[]; recurrence: { kind: Exclude<Repeat, "none">; start: string } | null; timeZone: string;
 }
 
 export const REMINDERS: [number, string][] = [[-1, "None"], [0, "At time of event"], [5, "5 minutes before"], [10, "10 minutes before"], [15, "15 minutes before"], [30, "30 minutes before"], [60, "1 hour before"], [120, "2 hours before"], [1440, "1 day before"]];
@@ -97,7 +98,7 @@ export function draftFromEvent(event: EventSource, me: ReadonlySet<string>): Eve
     title: event.subject || "", location: event.location || "", notes: (event.body || "").replace(/\r\n?/g, "\n").trim(),
     reminder: typeof event.reminder === "number" ? event.reminder : -1,
     showAs: (SHOW_AS.some(([v]) => v === event.freeBusy) ? event.freeBusy : "Busy") as ShowAs,
-    invitees: (event.attendees || []).filter((a) => a.role !== "organizer" && !me.has(a.email.toLowerCase())).map((a) => ({ name: a.name || "", email: a.email })),
+    invitees: (event.attendees || []).filter((a) => a.role !== "organizer" && !me.has(a.email.toLowerCase())).map((a) => ({ name: a.name || "", email: a.email, ...(a.role === "optional" ? { optional: true } : {}) })),
   });
   if (!draft.occurrence && event.repeat) {
     if (REPEATS.includes(event.repeat as Repeat)) draft.repeat = event.repeat as Repeat;
@@ -125,7 +126,8 @@ export function draftProblem(draft: EventDraft): string {
   if (!draft.accountId) return "Choose a calendar.";
   if (!/^\d{4}-\d{2}-\d{2}$/.test(draft.startDate) || !/^\d{4}-\d{2}-\d{2}$/.test(draft.endDate)) return "Choose the days.";
   const { start, end } = instants(draft);
-  if (!(end > start) && !(draft.allDay && end >= start)) return "The event ends before it starts.";
+  // (An all-day end date is the last day, counted whole: one before the start is no event at all.)
+  if (!(end > start)) return "The event ends before it starts.";
   const bad = draft.invitees.find((p) => !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(p.email));
   if (bad) return `${bad.email || bad.name} isn't an email address.`;
   return "";
@@ -148,7 +150,7 @@ export function toEwsEvent(draft: EventDraft, timeZone: string): EwsEvent {
   return {
     subject: draft.title.trim() || "New event", location: draft.location.trim(), body: notesOf(draft),
     start: new Date(start).toISOString(), end: new Date(end).toISOString(), allDay: draft.allDay, freeBusy: draft.showAs, reminder: draft.reminder,
-    attendees: draft.invitees.map((p) => ({ name: p.name || "", email: p.email.trim() })),
+    attendees: draft.invitees.map((p) => ({ name: p.name || "", email: p.email.trim(), ...(p.optional ? { optional: true } : {}) })),
     recurrence: draft.repeat === "none" ? null : { kind: draft.repeat, start: draft.startDate }, timeZone,
   };
 }
@@ -164,7 +166,10 @@ export function draftChanges(draft: EventDraft, timeZone: string): { changes: Pa
   const emails = (list: EwsEvent["attendees"]) => list.map((p) => p.email.toLowerCase()).sort().join(",");
   if (emails(after.attendees) !== emails(before.attendees)) changes.attendees = after.attendees;
   // A series' pattern is changed on the series itself, not from one occurrence.
-  if (!draft.occurrence && !draft.customRepeat && draft.repeat !== draft.original.repeat) Object.assign(changes, { recurrence: after.recurrence, timeZone });
+  // Moving a whole weekly or monthly series to another day moves its pattern too (left as it was, Exchange kept
+  // making Thursdays after the series was moved to Friday).
+  const movedDay = draft.repeat !== "none" && draft.startDate !== draft.original.startDate;
+  if (!draft.occurrence && !draft.customRepeat && (draft.repeat !== draft.original.repeat || movedDay)) Object.assign(changes, { recurrence: after.recurrence, timeZone });
   const meeting = after.attendees.length > 0 || before.attendees.length > 0;
   const worthTelling = Object.keys(changes).some((k) => k !== "reminder" && k !== "freeBusy" && k !== "timeZone");
   return { changes, send: meeting && worthTelling };
@@ -185,6 +190,28 @@ const WINDOWS_ZONES: Record<string, string> = {
   "Africa/Nairobi": "E. Africa Standard Time", "Africa/Lagos": "W. Central Africa Standard Time", "Asia/Dubai": "Arabian Standard Time",
   "Asia/Kolkata": "India Standard Time", "Asia/Singapore": "Singapore Standard Time", "Asia/Manila": "Singapore Standard Time", "Asia/Tokyo": "Tokyo Standard Time",
   "Asia/Seoul": "Korea Standard Time", "Asia/Shanghai": "China Standard Time", "Australia/Sydney": "AUS Eastern Standard Time", "Pacific/Auckland": "New Zealand Standard Time",
+  // More of CLDR's windowsZones (an unmapped zone sent times in UTC, so a weekly meeting moved an hour at DST).
+  "Europe/Stockholm": "W. Europe Standard Time", "Europe/Oslo": "W. Europe Standard Time", "Europe/Copenhagen": "Romance Standard Time",
+  "Europe/Vienna": "W. Europe Standard Time", "Europe/Luxembourg": "W. Europe Standard Time", "Europe/Monaco": "W. Europe Standard Time",
+  "Europe/Prague": "Central Europe Standard Time", "Europe/Budapest": "Central Europe Standard Time", "Europe/Belgrade": "Central Europe Standard Time",
+  "Europe/Bratislava": "Central Europe Standard Time", "Europe/Ljubljana": "Central Europe Standard Time", "Europe/Warsaw": "Central European Standard Time",
+  "Europe/Zagreb": "Central European Standard Time", "Europe/Sarajevo": "Central European Standard Time", "Europe/Helsinki": "FLE Standard Time",
+  "Europe/Riga": "FLE Standard Time", "Europe/Tallinn": "FLE Standard Time", "Europe/Vilnius": "FLE Standard Time", "Europe/Sofia": "FLE Standard Time",
+  "Europe/Bucharest": "GTB Standard Time", "Europe/Istanbul": "Turkey Standard Time", "Europe/Moscow": "Russian Standard Time",
+  "Atlantic/Reykjavik": "Greenwich Standard Time", "Africa/Accra": "Greenwich Standard Time", "Africa/Casablanca": "Morocco Standard Time",
+  "Africa/Cairo": "Egypt Standard Time", "Asia/Jerusalem": "Israel Standard Time", "Asia/Beirut": "Middle East Standard Time", "Asia/Amman": "Jordan Standard Time",
+  "Asia/Riyadh": "Arab Standard Time", "Asia/Qatar": "Arab Standard Time", "Asia/Kuwait": "Arab Standard Time", "Asia/Baghdad": "Arabic Standard Time",
+  "Asia/Tehran": "Iran Standard Time", "Asia/Kabul": "Afghanistan Standard Time", "Asia/Karachi": "Pakistan Standard Time", "Asia/Kathmandu": "Nepal Standard Time",
+  "Asia/Colombo": "Sri Lanka Standard Time", "Asia/Dhaka": "Bangladesh Standard Time", "Asia/Almaty": "Central Asia Standard Time", "Asia/Yangon": "Myanmar Standard Time",
+  "Asia/Bangkok": "SE Asia Standard Time", "Asia/Jakarta": "SE Asia Standard Time", "Asia/Ho_Chi_Minh": "SE Asia Standard Time",
+  "Asia/Hong_Kong": "China Standard Time", "Asia/Taipei": "Taipei Standard Time", "Asia/Kuala_Lumpur": "Singapore Standard Time",
+  "Australia/Melbourne": "AUS Eastern Standard Time", "Australia/Brisbane": "E. Australia Standard Time", "Australia/Adelaide": "Cen. Australia Standard Time",
+  "Australia/Darwin": "AUS Central Standard Time", "Australia/Perth": "W. Australia Standard Time", "Australia/Hobart": "Tasmania Standard Time",
+  "America/St_Johns": "Newfoundland Standard Time", "America/Regina": "Canada Central Standard Time", "America/Boise": "Mountain Standard Time",
+  "America/Kentucky/Louisville": "Eastern Standard Time", "America/Guatemala": "Central America Standard Time", "America/Costa_Rica": "Central America Standard Time",
+  "America/Panama": "SA Pacific Standard Time", "America/Lima": "SA Pacific Standard Time", "America/Jamaica": "SA Pacific Standard Time",
+  "America/Caracas": "Venezuela Standard Time", "America/Santo_Domingo": "SA Western Standard Time", "America/Havana": "Cuba Standard Time",
+  "America/Argentina/Buenos_Aires": "Argentina Standard Time", "America/Santiago": "Pacific SA Standard Time", "America/Montevideo": "Montevideo Standard Time",
   UTC: "UTC", "Etc/UTC": "UTC",
 };
 export function windowsZone(iana = Intl.DateTimeFormat().resolvedOptions().timeZone): string { return WINDOWS_ZONES[iana] || ""; }

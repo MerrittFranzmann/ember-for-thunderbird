@@ -24,9 +24,15 @@ export class FollowUpService {
   async start() {
     const list = await this.all();
     if (!Object.keys(list).length) return;
-    if (!(await this.native.alarms.get(SWEEP))) await this.native.alarms.create(SWEEP, { periodInMinutes: 30 });
+    // Thunderbird wakes the background every few minutes: a full sweep only after a restart (no sweep alarm,
+    // its reminders' alarms gone too) or when the last one is over 25 minutes old, as the 30-minute alarm does.
+    const restarted = !(await this.native.alarms.get(SWEEP));
+    if (restarted) await this.native.alarms.create(SWEEP, { periodInMinutes: 30 });
     const now = Date.now();
     for (const f of Object.values(list)) if (f.state === "waiting" && f.dueAt > now) await this.native.alarms.create(PREFIX + f.mid, { when: f.dueAt });
+    const { followUpSweptAt = 0 } = await this.native.storage.local.get({ followUpSweptAt: 0 });
+    if (!restarted && now - followUpSweptAt < 25 * 60000) return;
+    await this.native.storage.local.set({ followUpSweptAt: now });
     await this.sweep();
   }
 

@@ -70,7 +70,7 @@
   const shownPeople = $derived(allPeople || panel || people.length <= PEOPLE_SHOWN + 1 ? people : people.slice(0, PEOPLE_SHOWN));
   $effect(() => { key; confirming = false; choosingEdit = false; note = ""; allPeople = false; });
   async function edit() {
-    if (!details) await calendar.loadDetails(event);
+    await calendar.loadDetails(event, 15000); // as it is now: invitees added elsewhere aren't overwritten
     const source = calendar.details[key];
     const from = source && !("error" in source) ? source : { ...event, body: "", attendees: [] };
     onclose?.();
@@ -95,7 +95,11 @@
     const all = options.series ? " and the rest of the series" : "";
     const done = event.cancelled && !own ? `Removed “${name}” from your calendar` : options.cancel ? `Cancelled “${name}”${all}. The invitees are told.` : `Deleted “${name}”${all}`;
     const close = onclose;
-    const result = await calendar.remove(event, { ...options, note: options.cancel ? note.trim() : "", changeKey: details?.changeKey || "" });
+    // Exchange's current ChangeKey (a reply since the card opened changes it, and a stale one is refused).
+    await calendar.loadDetails(event, 0);
+    const fresh = calendar.details[key];
+    const changeKey = fresh && !("error" in fresh) ? fresh.changeKey || "" : details?.changeKey || "";
+    const result = await calendar.remove(event, { ...options, note: options.cancel ? note.trim() : "", changeKey });
     if (!result.ok) { if (result.message) store.toast({ text: `Couldn't change “${name}”: ${result.message}`, kind: "error" }); return; }
     store.toast({ text: done, kind: "success" });
     close?.();

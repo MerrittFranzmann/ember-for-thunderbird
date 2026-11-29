@@ -65,7 +65,9 @@
     }));
   });
   const showsToday = $derived(columns.some((c) => c.isToday));
-  const nowTop = $derived(((calendar.now - today) / 3600000) * HOUR_PX);
+  // By the clock (as events and the hour labels are placed), not time since midnight: an hour off on clock-change days.
+  const clockHours = (t: number) => { const at = new Date(t); return at.getHours() + at.getMinutes() / 60; };
+  const nowTop = $derived(clockHours(calendar.now) * HOUR_PX);
   const nowLabel = $derived(new Date(calendar.now).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }));
   const hours = Array.from({ length: 24 }, (_, h) => ({ h, label: h === 0 ? "" : new Date(2026, 0, 1, h).toLocaleTimeString(undefined, { hour: "numeric" }) }));
   let scroller = $state<HTMLElement | null>(null);
@@ -75,7 +77,7 @@
     const key = `${calendar.mode}|${calendar.anchor}`;
     if (!scroller || key === scrolledFor || !columns.length) return;
     scrolledFor = key;
-    const hour = showsToday ? Math.max(0, (calendar.now - today) / 3600000 - 1.5) : 7.5;
+    const hour = showsToday ? Math.max(0, clockHours(calendar.now) - 1.5) : 7.5;
     scroller.scrollTop = Math.round(hour * HOUR_PX);
   });
 
@@ -315,7 +317,8 @@
   function newEvent(start?: number, end?: number, allDay = false) {
     if (start === undefined) {
       const onToday = sameDay(calendar.anchor, calendar.now);
-      const base = new Date(onToday ? calendar.now : calendar.anchor + 9 * 3600000);
+      const base = new Date(onToday ? calendar.now : calendar.anchor);
+      if (!onToday) base.setHours(9);
       base.setMinutes(0, 0, 0);
       if (onToday) base.setHours(base.getHours() + 1);
       start = base.getTime(); end = start + 3600000;

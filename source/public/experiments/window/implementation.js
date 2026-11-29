@@ -20,6 +20,7 @@ const PREF_LIGHTEN = "extensions.spark.lighten";
 const PREF_SAVED = "extensions.spark.lightenSaved";
 const PREF_UPDATING = "extensions.spark.updating"; // set by the update Experiment while Ember replaces itself
 const PREF_SIZE = "extensions.spark.hiddenMainSize"; // the hidden main window's own size, while it's shrunk
+const PREF_MAIN_SHOWN = "extensions.spark.mainShownAtUpdate"; // the user was in Thunderbird's window when Ember updated
 const HIDDEN_SIZE = [240, 180];
 const LIGHTEN = {
   "mailnews.database.global.indexer.enabled": false,
@@ -465,6 +466,8 @@ class SparkOnly {
     // Ember is installing its own update (update Experiment): the new version hides the window again
     // straight away, so don't flash it. If the new version hasn't started in 20 s, show it after all.
     const updating = Number(Services.prefs.getStringPref(PREF_UPDATING, "0"));
+    // The user was working in Thunderbird's own window: the new version leaves it (and its tabs) alone.
+    if (this.userShown && Date.now() - updating < 60000) Services.prefs.setBoolPref(PREF_MAIN_SHOWN, true);
     if (Date.now() - updating < 60000) {
       setTimeout(() => {
         if (!Services.prefs.prefHasUserValue(PREF_UPDATING)) return;
@@ -482,6 +485,8 @@ var sparkWindow = class extends ExtensionCommon.ExtensionAPI {
   onStartup() {
     Services.prefs.clearUserPref(PREF_UPDATING); // this is the new version: the update went through
     const mode = this.mode();
+    // Updated while the user was in Thunderbird's window: it stays shown, its tabs stay open.
+    if (Services.prefs.getBoolPref(PREF_MAIN_SHOWN, false)) { mode.userShown = true; Services.prefs.clearUserPref(PREF_MAIN_SHOWN); }
     mode.apply();
     if (mode.on) mode.wakeSpark(20000); // a slow start (large profile) can take a while to show Ember
   }

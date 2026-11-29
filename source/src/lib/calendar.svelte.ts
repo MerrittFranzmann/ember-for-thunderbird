@@ -286,12 +286,16 @@ class CalendarState {
   async seriesDetails(event: CalendarEvent): Promise<EventDetails> {
     return api.sparkCalendar.eventDetails(event.accountId, event.id, { series: true });
   }
-  async loadDetails(event: CalendarEvent) {
+  /** When each event's details were read: replies and edits made elsewhere change them (and Exchange's ChangeKey),
+   *  so they're read again when older than `maxAge` (an edit or a cancel asks for fresh ones). */
+  private detailsAt = new Map<string, number>();
+  async loadDetails(event: CalendarEvent, maxAge = 60000) {
     const key = eventKey(event);
-    if (this.details[key] && !("error" in this.details[key])) return;
+    if (this.details[key] && !("error" in this.details[key]) && Date.now() - (this.detailsAt.get(key) || 0) < maxAge) return;
     if (typeof api.sparkCalendar.eventDetails !== "function") return;
     try {
       const details: EventDetails = await api.sparkCalendar.eventDetails(event.accountId, event.id);
+      this.detailsAt.set(key, Date.now());
       this.details = { ...this.details, [key]: details };
     } catch (e: any) {
       this.details = { ...this.details, [key]: { error: String(e?.message || e) } };

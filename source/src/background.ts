@@ -104,6 +104,7 @@ async function openApp({ minimized = false } = {}) {
 }
 /** Ember's settings in their own window (one at a time), opened at a section when asked. */
 const SETTINGS_URL = native.runtime.getURL("settings.html");
+let settingsCreating = 0; // a second ⌘, (or click) while the first window is still being made
 async function openSettings(section?: string) {
   const url = SETTINGS_URL + (section ? `#${section}` : "");
   const windows = await native.windows.getAll({ populate: true, windowTypes: ["popup"] }).catch(() => []);
@@ -114,6 +115,8 @@ async function openSettings(section?: string) {
     void Promise.resolve(native.windows.update(existing.id, { focused: true, ...(existing.state === "minimized" ? { state: "normal" } : {}) })).catch(() => {});
     return;
   }
+  if (Date.now() - settingsCreating < 3000) return;
+  settingsCreating = Date.now();
   // Centred on Ember's window (or Thunderbird's).
   const spark = await appWindow.sparkWindow() ?? (await native.windows.getAll({ windowTypes: ["normal"] }).catch(() => []))[0];
   const width = 880, height = 640;
@@ -124,7 +127,9 @@ async function openSettings(section?: string) {
 /** Whether Ember is open (window or tab), for reopening it after an update. */
 async function sparkOpen() {
   const win = await appWindow.sparkWindow();
-  if (win) return { open: true, minimized: win.state === "minimized" };
+  // Ember-only mode with Thunderbird's own window in use: after the update Ember comes back without hiding it.
+  const mainVisible = !!(await Promise.resolve(native.sparkWindow?.state?.()).catch(() => null))?.mainVisible;
+  if (win) return { open: true, minimized: win.state === "minimized", mainVisible };
   const tabs = (await native.tabs.query({}).catch(() => [])).filter((t: any) => t.url?.startsWith(APP_URL));
   return { open: tabs.length > 0, minimized: false };
 }
@@ -226,7 +231,8 @@ void mailLinks.configure().catch(() => {});
 // off on a trusted network without waiting for the rest of start-up.
 void lock.configure().then(async () => { if (await lock.enabled()) await refreshFocus({ network: true }); }).catch(() => {});
 native.runtime.onStartup.addListener(async () => {
-  await bootstrap(); await getSpace();
+  // Ember opens without waiting for the background's cache to load (the page does its own start-up meanwhile).
+  void bootstrap(); await getSpace();
   const settings = await native.storage.local.get({ openOnStartup: false, sparkOnly: true, windowMode: true });
   if (settings.openOnStartup && !(native.sparkWindow && settings.windowMode && settings.sparkOnly)) await openApp();
 });
@@ -241,6 +247,8 @@ async function ensureSpark() {
   const only = await configureWindows();
   if (await appWindow.sparkWindow()) return;
   if (sparkResume && Date.now() - sparkResume.at < RESUME_MS) {
+    // The user was in Thunderbird's own window: Ember comes back minimized, and that window stays.
+    if (only && sparkResume.mainVisible) { await appWindow.showSpark({ minimized: true, keepThunderbird: true }); return; }
     if (sparkResume.open || only) await openApp({ minimized: !!sparkResume.minimized });
     return;
   }

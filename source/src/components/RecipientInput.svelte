@@ -2,9 +2,11 @@
   import { suggest, type Suggestion } from "../lib/contacts";
   import { displayName, splitAddressList, avatarColor, initials, type Addr } from "../lib/format";
 
-  let { label, value = $bindable([]), autofocus = false, id }: { label: string; value: Addr[]; autofocus?: boolean; id: string } = $props();
+  let { label, value = $bindable([]), autofocus = false, id, pending = $bindable("") }: { label: string; value: Addr[]; autofocus?: boolean; id: string; pending?: string } = $props();
 
   let text = $state("");
+  // What's typed but not yet a recipient (the composer won't send past it: it would be dropped).
+  $effect(() => { pending = text.trim(); });
   let input: HTMLInputElement | undefined = $state();
   let sugg = $state<Suggestion[]>([]);
   let active = $state(0);
@@ -65,6 +67,12 @@
   }
 
   function onKey(e: KeyboardEvent) {
+    if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+      // ⌘↵ sends (the composer): a whole address typed counts; a half-typed name never becomes the top suggestion.
+      if (text.trim()) addFromText();
+      open = false;
+      return;
+    }
     if (open && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
       active = (active + (e.key === "ArrowDown" ? 1 : -1) + sugg.length) % sugg.length;
       e.preventDefault();

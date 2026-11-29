@@ -17,13 +17,13 @@ import { sendSettings } from "./send-settings.svelte";
 import { store } from "./store.svelte";
 import { perf } from "./perf-recorder";
 import { isFileAttachment } from "./attachments";
-import { bodyInner, extractBodies, htmlToText, textToHtml } from "./body";
+import { bodyInner, extractBodies, htmlToText, textToHtml, usesCid } from "./body";
 import { displayName, emailOf, escapeHtml, parseAddr, splitAddrs, type Addr } from "./format";
 import type { MailIdentity, MessageHeader, MessageId, MessagePart } from "./types";
 import { followUpFor } from "./follow-ups";
 import { accessOf, sharedLinks } from "./shared-links";
 import { correspondence, sendWarnings, warningSignature, type Correspondence, type SendWarning } from "./send-checks";
-import { closeComposeTab, openComposeTab, sendThreaded, windowFree } from "./delivery";
+import { carriesPictures, closeComposeTab, openComposeTab, sendThreaded, windowFree } from "./delivery";
 import { attachmentWarnings, type ThreadFile } from "./attachment-promises";
 import { OutboxStore } from "./outbox-store";
 import { queueId, sendTimeText, type QueuedEmail } from "./outbox";
@@ -131,10 +131,16 @@ class Composer {
     const ids = store.identities;
     if (!ids.length) return undefined;
     if (h) {
-      const addrs = [...(h.recipients || []), ...(h.ccList || []), ...(h.bccList || []), h.author].map(emailOf);
-      const hit = ids.find((i) => addrs.includes((i.email || "").toLowerCase()));
-      if (hit) return hit;
+      // The address it was sent to, To before Cc and Bcc (then the author: your own sent mail), looked for in the
+      // account it arrived in first: mail to personal@ that Cc's work@ is answered from personal@, and an address
+      // set up in two accounts sends through the one the email is in.
       const acct = h.folder?.accountId;
+      const order = [h.recipients || [], h.ccList || [], h.bccList || [], [h.author]].map((list) => list.map(emailOf));
+      const pools = [ids.filter((i) => i.accountId === acct), ids];
+      for (const pool of pools) for (const list of order) {
+        const hit = pool.find((i) => list.includes((i.email || "").toLowerCase()));
+        if (hit) return hit;
+      }
       const byAcct = ids.find((i) => i.accountId === acct);
       if (byAcct) return byAcct;
     }
@@ -183,7 +189,17 @@ class Composer {
     this.open = true;
   }
 
+  /** An email is being written: another one doesn't replace it (a "Write to" link in its quoted text, a
+   *  shortcut, a notification). Says so instead. */
+  private busyWriting(): boolean {
+    if (!this.open) return false;
+    store.toast({ text: "Finish or close the email you're writing first.", kind: "info" });
+    return true;
+  }
+
   openNew(to: Addr[] = []) {
+    if (this.busyWriting()) return;
+    this.afterOpen = null;
     perf.record("composer.open", { kind: "new" });
     const idn = this.defaultIdentityFor();
     this.start({ mode: "new", identityId: idn?.id || "", to, cc: [], bcc: [], showCc: false, subject: "", quoteHtml: "", files: [] });
@@ -235,6 +251,7 @@ class Composer {
   }
 
   async openReply(id: MessageId, all: boolean, insert: "availability" | null = null) {
+    if (this.busyWriting()) return;
     perf.record("composer.open", { kind: all ? "reply-all" : "reply" });
     this.afterOpen = insert;
     try {
@@ -280,11 +297,14 @@ class Composer {
       });
       this.inlineQuoteImages(id, h);
     } catch (e: any) {
+      this.afterOpen = null; // not into the next email
       store.toast({ text: `Couldn't open reply: ${e?.message || e}`, kind: "error" });
     }
   }
 
   async openForward(id: MessageId) {
+    if (this.busyWriting()) return;
+    this.afterOpen = null;
     perf.record("composer.open", { kind: "forward" });
     try {
       const { h, full } = await this.original(id);
@@ -379,11 +399,13 @@ class Composer {
 
   /** Open an existing draft (Drafts folder) in the in-app composer. */
   async openDraft(id: MessageId) {
+    if (this.busyWriting()) return;
+    this.afterOpen = null;
     perf.record("composer.open", { kind: "draft" });
     try {
       const { h, full } = await this.original(id);
       const b = extractBodies(full);
-      const html = b.html !== undefined ? bodyInner(b.html) : textToHtml(b.text || "").replace(/\n/g, "<br>");
+      let html = b.html !== undefined ? bodyInner(b.html) : textToHtml(b.text || "").replace(/\n/g, "<br>");
       const header = (name: string) => (full.headers?.[name] || full.headers?.[name.toLowerCase()] || [])[0] || "";
       // The draft's attachments come along (before, they were dropped, and sending then deleted the draft that had them).
       const files: File[] = [];
@@ -394,6 +416,14 @@ class Composer {
           const file: File = await api.messages.getAttachmentFile(id, a.partName);
           files.push(new File([file], a.name || file.name || "attachment", { type: file.type || a.contentType || "" }));
         } catch { missing++; }
+      }
+      // Its own pictures (a pasted screenshot, an image signature, a quoted logo) are saved as cid: parts, which
+      // only resolve inside the saved draft: they come back as data: URLs, or sending (which replaces the
+      // draft) would lose them. One that won't load keeps the original draft.
+      for (const a of (listed || []) as any[]) {
+        const cid = String(a.contentId || "").replace(/^<|>$/g, "");
+        if (!cid || !usesCid(html, a.contentId)) continue;
+        try { const url = await inlineImage(api, h, a); html = html.replace(new RegExp(`cid:${cid.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "gi"), () => url); } catch { missing++; }
       }
       if (missing) store.toast({ text: `${missing} attachment${missing === 1 ? "" : "s"} of this draft couldn't be loaded. The original draft is kept when you send.`, kind: "error" });
       this.start({
@@ -623,9 +653,11 @@ class Composer {
       if (sendAt || delay) return await this.queue(d, sendAt ?? Date.now() + delay, sendAt ? "later" : "undo");
       const det = this.details(d);
       let sent: any;
-      if (windowFree(d.mode, d.threaded) && env.hasBackgroundSend) {
+      // Pictures in the body need Thunderbird's composer to go as attached images (see carriesPictures).
+      const pictures = carriesPictures(det.body);
+      if (!pictures && windowFree(d.mode, d.threaded) && env.hasBackgroundSend) {
         sent = await api.messages.sendMessage(det, { mode: "sendNow" });
-      } else if (!(sent = await sendThreaded(api, d.mode, d.relatedId, det, d.threaded))) {
+      } else if (pictures || !(sent = await sendThreaded(api, d.mode, d.relatedId, det, d.threaded))) {
         tab = await this.openComposeTab(d, det);
         sent = await api.compose.sendMessage(tab.id, { mode: "sendNow" });
         tab = null; // TB closes the compose window after a successful send

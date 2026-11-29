@@ -41,7 +41,8 @@ export function rangeFor(mode: CalendarMode, anchor: number, firstDay: number): 
     const start = weekStartOf(first, firstDay);
     const next = new Date(first); next.setMonth(next.getMonth() + 1);
     // Whole weeks up to the end of the month.
-    const days = Math.ceil((next.getTime() - start.getTime()) / DAY_MS / 7) * 7;
+    // (Rounded to whole days first: a month with a clock change is an hour off, which made a sixth week.)
+    const days = Math.ceil(Math.round((next.getTime() - start.getTime()) / DAY_MS) / 7) * 7;
     return { start, end: addDays(start, days) };
   }
   const start = new Date(new Date(anchor).getFullYear(), 0, 1);

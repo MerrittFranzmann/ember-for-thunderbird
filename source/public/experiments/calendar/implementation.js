@@ -364,7 +364,8 @@ function ewsAttendees(attendees) {
 function ewsEventFields(event) {
   if (!(Date.parse(event.end) >= Date.parse(event.start))) throw new Error("The event ends before it starts.");
   const reminder = Number.isFinite(event.reminder) ? event.reminder : -1;
-  const people = ewsAttendees(event.attendees);
+  const people = ewsAttendees((event.attendees || []).filter((a) => !a?.optional));
+  const optional = ewsAttendees((event.attendees || []).filter((a) => a?.optional));
   const zone = event.timeZone ? `<t:StartTimeZone Id="${xmlEscape(event.timeZone)}"/><t:EndTimeZone Id="${xmlEscape(event.timeZone)}"/>` : "";
   return `<t:Subject>${xmlEscape(event.subject || "New event")}</t:Subject>` +
     (event.body ? `<t:Body BodyType="Text">${xmlEscape(event.body)}</t:Body>` : "") +
@@ -375,6 +376,7 @@ function ewsEventFields(event) {
     `<t:LegacyFreeBusyStatus>${EWS_FREE_BUSY.includes(event.freeBusy) ? event.freeBusy : "Busy"}</t:LegacyFreeBusyStatus>` +
     (event.location ? `<t:Location>${xmlEscape(event.location)}</t:Location>` : "") +
     (people ? `<t:RequiredAttendees>${people}</t:RequiredAttendees>` : "") +
+    (optional ? `<t:OptionalAttendees>${optional}</t:OptionalAttendees>` : "") +
     ewsRecurrence(event.recurrence) + zone;
 }
 /** Make an event on the account's calendar; with attendees, Exchange sends them the invitation. */
@@ -407,8 +409,11 @@ function ewsUpdateEventRequest(itemId, event, { series = false, changeKey = "", 
   if ("freeBusy" in event) changes.push(set("calendar:LegacyFreeBusyStatus", `<t:LegacyFreeBusyStatus>${EWS_FREE_BUSY.includes(event.freeBusy) ? event.freeBusy : "Busy"}</t:LegacyFreeBusyStatus>`));
   if ("location" in event) changes.push(event.location ? set("calendar:Location", `<t:Location>${xmlEscape(event.location)}</t:Location>`) : remove("calendar:Location"));
   if ("attendees" in event) {
-    const people = ewsAttendees(event.attendees);
+    // Both lists together: optional people stay optional, and someone removed goes from whichever list they were on.
+    const people = ewsAttendees((event.attendees || []).filter((a) => !a?.optional));
+    const optional = ewsAttendees((event.attendees || []).filter((a) => a?.optional));
     changes.push(people ? set("calendar:RequiredAttendees", `<t:RequiredAttendees>${people}</t:RequiredAttendees>`) : remove("calendar:RequiredAttendees"));
+    changes.push(optional ? set("calendar:OptionalAttendees", `<t:OptionalAttendees>${optional}</t:OptionalAttendees>`) : remove("calendar:OptionalAttendees"));
   }
   if ("recurrence" in event) {
     const recurrence = ewsRecurrence(event.recurrence);
