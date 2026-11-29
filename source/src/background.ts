@@ -166,7 +166,7 @@ native.runtime.onMessage.addListener((message: any, sender: any) => {
   if (message?.type === "spark:cache") return cache.request(message);
   if (message?.type === "spark:keepalive") return Promise.resolve(true);
   if (message?.type === "spark:reminders") return reminders.refresh();
-  if (message?.type === "spark:update") return updates.check(message.install === "now" ? "now" : "never");
+  if (message?.type === "spark:update") return updates.check(message.install === "now" ? "now" : "never", true);
   if (message?.type === "spark:ai-test") return aiSorter.test(message.settings || {});
   if (message?.type === "spark:outbox") return outbox.request(message);
   if (message?.type === "spark:focus") return refreshFocus({ network: true });
@@ -204,6 +204,7 @@ native.notifications?.onClicked.addListener((id: string) => {
 let extrasStarted = false;
 async function bootstrap() {
   await native.alarms.create("spark-cache-sync", { periodInMinutes: 5 });
+  void focus.applyAlerts().catch(() => {});
   // Meeting reminders (an Exchange request), the update check and follow-up sweep wait a few seconds:
   // at Thunderbird start-up its main thread is busy, and Ember's first view waits on it too.
   if (!extrasStarted) {

@@ -239,7 +239,12 @@ export class CacheClient {
   }
   /** Keys moved away or deleted (10 min): stale list pages (60 s) and late changes don't restore them; a revive clears. */
   private removedAt = new Map<string, number>();
-  remove(messages: MessageHeader[]) { this.version++; const now = Date.now(); for (const [key, at] of this.removedAt) if (now - at > 600000) this.removedAt.delete(key); for (const message of messages) { const key = messageKey(message); this.removedAt.set(key, now); this.bodies.delete(key); this.fileLists.delete(key); this.revisions.set(key, (this.revisions.get(key) || 0) + 1); this.headers.delete(key); } this.mutation("remove", { messages }); }
+  remove(messages: MessageHeader[]) { this.version++; const now = Date.now(); for (const [key, at] of this.removedAt) if (now - at > 600000) this.removedAt.delete(key); for (const message of messages) {
+      const key = messageKey(message); this.removedAt.set(key, now); this.bodies.delete(key); this.fileLists.delete(key); this.revisions.set(key, (this.revisions.get(key) || 0) + 1); this.headers.delete(key);
+      // Its ids go too (each move gives an email a new one): kept, a page open for days held every header it ever saw.
+      for (const id of [message.id, this.liveIds.get(key), this.synthetic.get(key)]) if (id !== undefined && this.handles.get(id) === key) { this.handles.delete(id); this.byId.delete(id); }
+      this.liveIds.delete(key); this.synthetic.delete(key); this.sentIds.delete(key);
+    } this.mutation("remove", { messages }); }
   private ref(id: number) {
     const header = this.byId.get(id);
     return { id: id >= 0 ? id : undefined, key: this.handles.get(id), header: id >= 0 ? header : undefined };

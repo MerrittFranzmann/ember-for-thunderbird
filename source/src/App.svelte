@@ -88,7 +88,10 @@
     let lastInput = Date.now();
     const input = () => { lastInput = Date.now(); };
     const inFront = () => document.visibilityState === "visible" && document.hasFocus();
-    const inUse = (message: any) => message?.type === "spark:in-use" ? Promise.resolve(composer.open || (inFront() && Date.now() - lastInput < 30 * 60000)) : undefined;
+    // Writing (an email, or an event in the calendar's editor) holds every update; Update now too ("spark:writing").
+    const writing = () => composer.open || !!calendar.editor;
+    const inUse = (message: any) => message?.type === "spark:in-use" ? Promise.resolve(writing() || (inFront() && Date.now() - lastInput < 30 * 60000))
+      : message?.type === "spark:writing" ? Promise.resolve(writing()) : undefined;
     window.addEventListener("pointerdown", input, true);
     window.addEventListener("keydown", input, true);
     api.runtime.onMessage?.addListener(inUse);

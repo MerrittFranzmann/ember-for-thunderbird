@@ -6,7 +6,7 @@ const module = { exports: {} as any };
 new Function("module", "ExtensionCommon", source).call({}, module, { ExtensionAPI: class {} });
 const { parseFeed } = module.exports;
 
-function native({ offered = "0.1.65", current = "0.1.64", temporary = false, inUse = false as boolean | "no-page", saved = {} as any, install = vi.fn(async () => true) } = {}) {
+function native({ offered = "0.1.65", current = "0.1.64", temporary = false, inUse = false as boolean | "no-page", writing = false, saved = {} as any, install = vi.fn(async () => true) } = {}) {
   const store: any = { autoUpdate: true, updateFolder: "", ...saved };
   return {
     store,
@@ -18,7 +18,7 @@ function native({ offered = "0.1.65", current = "0.1.64", temporary = false, inU
     } },
     runtime: {
       getManifest: () => ({ version: current }),
-      sendMessage: vi.fn(async () => { if (inUse === "no-page") throw new Error("Receiving end does not exist"); return inUse; }),
+      sendMessage: vi.fn(async (message: any) => { if (inUse === "no-page") throw new Error("Receiving end does not exist"); return message?.type === "spark:writing" ? writing : inUse; }),
     },
     alarms: { get: vi.fn(async () => null), create: vi.fn(async () => {}) },
   };
@@ -40,6 +40,14 @@ describe("update service", () => {
     expect(api.sparkUpdate.install).not.toHaveBeenCalled();
     await updates.check("now");
     expect(api.sparkUpdate.install).toHaveBeenCalledTimes(1);
+  });
+  it("Update now waits for an email being written or sent", async () => {
+    const writingApi = native({ inUse: true, writing: true });
+    expect(await new UpdateService(writingApi, closed).check("now")).toMatchObject({ ready: "0.1.65", error: expect.stringContaining("writing") });
+    expect(writingApi.sparkUpdate.install).not.toHaveBeenCalled();
+    const sendingApi = native({ inUse: "no-page" });
+    expect(await new UpdateService(sendingApi, closed, async () => true).check("now")).toMatchObject({ error: expect.stringContaining("being sent") });
+    expect(sendingApi.sparkUpdate.install).not.toHaveBeenCalled();
   });
   it("never installs automatically when turned off or temporarily installed", async () => {
     for (const api of [native({ saved: { autoUpdate: false } }), native({ temporary: true })]) {

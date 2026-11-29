@@ -144,6 +144,17 @@
     // Right-click in the email: Ember's menu (never Thunderbird's). A click in the email closes it.
     d.addEventListener("contextmenu", (e) => openBodyMenu(e, d));
     d.addEventListener("pointerdown", () => { menu = null; });
+    // In-email links ("Back to top", a newsletter's contents): the email's address is Ember's own page, so
+    // "#part" would open Ember in a popup. Scroll to the part instead.
+    d.addEventListener("click", (e) => {
+      const link = (e.target as Element | null)?.closest?.("a[href^='#']");
+      if (!link) return;
+      e.preventDefault();
+      let name = (link.getAttribute("href") || "").slice(1);
+      try { name = decodeURIComponent(name); } catch { /* as written */ }
+      const target = !name || name === "top" ? d.body : d.getElementById(name) || d.getElementsByName(name)[0];
+      target?.scrollIntoView({ block: "start" });
+    });
     const style = d.createElement("style");
     style.textContent = FIT_CSS;
     (d.body || d.documentElement).append(style);
@@ -267,7 +278,7 @@
     {srcdoc}
     sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
     referrerpolicy="no-referrer"
-    style="height:{height}px; color-scheme:{dark ? 'dark' : 'light'}"
+    style="height:{height}px; color-scheme:{onCanvas ? 'dark' : 'light'}"
     onload={onLoad}></iframe>
   {#if clipped}<div class="more-right" aria-hidden="true"></div>{/if}
 </div>

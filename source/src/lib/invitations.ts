@@ -68,6 +68,25 @@ function instantOf(time: ICAL.Time, tzid: string): number {
 }
 
 export interface Occurrence { start: number; end: number }
+const MONTH_DAYS = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+/**
+ * Whether ical.js can walk a repeat rule safely. Some rules make a single iterator.next() loop forever on the
+ * page's thread (anyone can send one): a date that never exists (BYMONTH=2;BYMONTHDAY=30), or a rule that
+ * steps by seconds, minutes or hours towards a rare match. Those aren't expanded ("next" stays unknown).
+ */
+function walkable(component: ICAL.Component): boolean {
+  for (const property of component.getAllProperties("rrule")) {
+    const rule = property.getFirstValue() as unknown as { freq?: string; parts?: Record<string, number[]> };
+    const freq = String(rule?.freq || "").toUpperCase();
+    if (freq === "SECONDLY" || freq === "MINUTELY" || freq === "HOURLY") return false;
+    const parts = rule?.parts || {};
+    if (parts.BYYEARDAY?.length || parts.BYWEEKNO?.length) return false;
+    const months = parts.BYMONTH?.length ? parts.BYMONTH : [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+    const days = parts.BYMONTHDAY || [];
+    if (days.length && !months.some((m) => days.some((d) => d !== 0 && Math.abs(d) <= (MONTH_DAYS[m - 1] ?? 0)))) return false;
+  }
+  return true;
+}
 /** The current or next occurrence (one ending after `now`), and whether every occurrence is over. */
 function occurrence(event: ICAL.Event, component: ICAL.Component, now: number): { next: Occurrence | null; passed: boolean } {
   if (!event.startDate) return { next: null, passed: false };
@@ -76,6 +95,7 @@ function occurrence(event: ICAL.Event, component: ICAL.Component, now: number): 
   const end = event.endDate ? instantOf(event.endDate, String(component.getFirstProperty("dtend")?.getParameter("tzid") || tzid)) : first + (event.startDate.isDate ? 86400000 : 0);
   const length = Math.max(0, end - first);
   if (!event.isRecurring()) return first + length > now ? { next: { start: first, end: first + length }, passed: false } : { next: null, passed: true };
+  if (!walkable(component)) return { next: first + length > now ? { start: first, end: first + length } : null, passed: false };
   const iterator = event.iterator();
   for (let n = 0; n < 5000; n++) {
     const time = iterator.next();

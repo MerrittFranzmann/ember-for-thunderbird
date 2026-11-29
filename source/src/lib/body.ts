@@ -122,6 +122,8 @@ export interface PreparedHtml {
 }
 
 const REMOTE_RE = /^(https?:)?\/\//i;
+/** A remote picture in CSS: url(…), or image-set("…") written without url(. */
+const REMOTE_CSS = /(?:url|image-set)\(\s*['"]?\s*(https?:)?\/\//i;
 
 /**
  * Sanitize email HTML for the reader iframe.
@@ -163,6 +165,12 @@ export function prepareHtml(
     }
     const tag = el.tagName.toLowerCase();
     if (tag === "a" || tag === "area") {
+      // A link with no scheme would resolve against Ember's own page (the email's base): "//host" is
+      // https, a relative path ("page.html") goes nowhere. "#part" stays (HtmlFrame scrolls to it).
+      const href = (el.getAttribute("href") || "").trim();
+      if (href.startsWith("//")) el.setAttribute("href", `https:${href}`);
+      else if (/^www\./i.test(href)) el.setAttribute("href", `https://${href}`);
+      else if (href && !href.startsWith("#") && !/^[a-z][a-z0-9+.-]*:/i.test(href)) el.removeAttribute("href");
       el.setAttribute("target", "_blank");
       el.setAttribute("rel", "noopener noreferrer");
     }
@@ -180,15 +188,17 @@ export function prepareHtml(
           el.removeAttribute(a);
           if (a !== "srcset") el.setAttribute(`data-cid-${a}`, id);
         }
-      } else if (REMOTE_RE.test(v.trim()) || (a === "srcset" && /https?:/i.test(v))) {
+      } else if (REMOTE_RE.test(v.trim()) || (a === "srcset" && /(^|[\s,])(https?:)?\/\//i.test(v))) {
         hasRemote = true;
       }
     }
+    // SVG pictures (<image href>, <feImage>) are remote images too: the "Load images" bar must offer them.
+    if ((tag === "image" || tag === "feimage") && [el.getAttribute("href"), el.getAttribute("xlink:href")].some((v) => !!v && /^\s*(https?:)?\/\//i.test(v))) hasRemote = true;
     const style = el.getAttribute("style");
-    if (style && /url\(\s*['"]?\s*(https?:)?\/\//i.test(style)) hasRemote = true;
+    if (style && REMOTE_CSS.test(style)) hasRemote = true;
   }
   doc.querySelectorAll("style").forEach((s) => {
-    if (/url\(\s*['"]?\s*(https?:)?\/\//i.test(s.textContent || "") || /@import/i.test(s.textContent || ""))
+    if (REMOTE_CSS.test(s.textContent || "") || /@import/i.test(s.textContent || ""))
       hasRemote = true;
   });
 
@@ -319,3 +329,14 @@ export function splitMessageHistory(body: Bodies): { current: Bodies; history: B
     hasHistory: !!(rich ? rich.history : plain?.quote),
   };
 }
+
+/** Whether an email's HTML shows a part inline (a `cid:` reference to its Content-ID). Only a real reference
+ *  counts: a short Content-ID like "<1>" or "<report.pdf>" can appear in the text of an email that doesn't
+ *  show it, and that file must stay in the list. */
+export function usesCid(html: string, contentId: string | undefined): boolean {
+  const id = String(contentId || "").trim().replace(/^<|>$/g, "");
+  if (!id || !html) return false;
+  const forms = [id, encodeURIComponent(id)].map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  return new RegExp(`cid:(?:${forms.join("|")})(?=["'\\s>)]|$)`, "i").test(html);
+}
+

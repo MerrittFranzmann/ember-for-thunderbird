@@ -170,11 +170,33 @@
     try { if (await lock.verify(on ? "turn on the Ember lock" : "turn off the Ember lock")) await store.setSetting("lockEnabled", on); }
     finally { lockBusy = false; }
   }
+  // Making the lock weaker asks for Touch ID too, like turning it off (else anyone at the open Mac could
+  // set "Never" and trust this network, and Ember would never lock again).
+  async function setLockAfter(e: Event) {
+    const select = e.currentTarget as HTMLSelectElement, next = Number(select.value), now = store.settings.lockAfter;
+    const weaker = now !== 0 && (next === 0 || next > now);
+    if (weaker && store.settings.lockEnabled) {
+      select.value = String(now);
+      lockBusy = true;
+      try { if (!(await lock.verify("lock Ember less often"))) return; } finally { lockBusy = false; }
+    }
+    await store.setSetting("lockAfter", next);
+  }
+  async function setLockToggle(e: Event, key: "lockOnSleep" | "lockOnStart") {
+    const input = e.currentTarget as HTMLInputElement, on = input.checked;
+    if (!on && store.settings.lockEnabled) {
+      input.checked = true;
+      lockBusy = true;
+      try { if (!(await lock.verify(key === "lockOnSleep" ? "stop locking Ember when the Mac sleeps" : "stop locking Ember when Thunderbird starts"))) return; } finally { lockBusy = false; }
+    }
+    await store.setSetting(key, on);
+  }
   const hereTrusted = $derived(trustedNetwork(store.settings, here?.key));
   let trustedName = $state("");
-  function trustNetwork() {
+  async function trustNetwork() {
     if (!here?.key || hereTrusted) return;
-    void store.setSetting("lockTrustedNetworks", [...store.settings.lockTrustedNetworks, { key: here.key, name: trustedName.trim() || hereKnown?.name || "Home" }]);
+    if (store.settings.lockEnabled && !(await lock.verify("stop locking Ember on this network"))) return;
+    await store.setSetting("lockTrustedNetworks", [...store.settings.lockTrustedNetworks, { key: here.key, name: trustedName.trim() || hereKnown?.name || "Home" }]);
     trustedName = "";
   }
   // VirusTotal: Test key looks up the EICAR test file's fingerprint (only the hash is sent).
@@ -398,12 +420,15 @@
   {:else if item.id === "lockAfter"}
     <div class="row">
       {@render heading(item)}
-      <select aria-label={item.title} disabled={!store.settings.lockEnabled} value={String(store.settings.lockAfter)} onchange={(e) => store.setSetting("lockAfter", Number(e.currentTarget.value))}>
+      <select aria-label={item.title} disabled={!store.settings.lockEnabled || lockBusy} value={String(store.settings.lockAfter)} onchange={setLockAfter}>
         {#each LOCK_AFTER_CHOICES as [minutes, text] (minutes)}<option value={String(minutes)}>{text}</option>{/each}
       </select>
     </div>
   {:else if item.id === "lockOnSleep" || item.id === "lockOnStart"}
-    {@render toggle(item, item.id as "lockOnSleep" | "lockOnStart", !store.settings.lockEnabled)}
+    <label class="row">
+      {@render heading(item)}
+      <input type="checkbox" class="switch" disabled={!store.settings.lockEnabled || lockBusy} checked={store.settings[item.id as "lockOnSleep" | "lockOnStart"]} onchange={(e) => setLockToggle(e, item.id as "lockOnSleep" | "lockOnStart")} />
+    </label>
   {:else if item.id === "lockTrustedNetworks"}
     <div class="row">{@render heading(item)}</div>
     {#each store.settings.lockTrustedNetworks as net (net.key)}

@@ -7,7 +7,7 @@
   import { api } from "../lib/api";
   import { store } from "../lib/store.svelte";
   import { composer } from "../lib/compose.svelte";
-  import { extractBodies, makeSnippet, prepareHtml, textToHtml, splitMessageHistory } from "../lib/body";
+  import { extractBodies, makeSnippet, prepareHtml, textToHtml, splitMessageHistory, usesCid } from "../lib/body";
   import { openAttachment, saveAttachment, saveAttachmentsToDownloads } from "../lib/attachment-actions";
   import { attachmentMenuItems, contactLine, personMenuItems, type FileAction, type PersonAction } from "../lib/context-menu";
   import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
@@ -123,7 +123,7 @@
     if (!loaded || !bodies?.html) { untrack(() => { if (imagesPending) imagesPending = false; }); return; }
     messageId;
     const message = untrack(() => msg); const html = bodies.html;
-    const inline = loaded.atts.filter((attachment) => attachment.contentId && html.includes(attachment.contentId.replace(/^<|>$/g, "")));
+    const inline = loaded.atts.filter((attachment) => usesCid(html, attachment.contentId));
     if (!inline.length) { imagesPending = false; return; }
     let active = true; let next = 0; let timer: ReturnType<typeof setTimeout> | undefined;
     const resolved = new Map<string, string>();
@@ -157,7 +157,7 @@
     if (!loaded) return [];
     const html = bodies?.html || "";
     return loaded.atts.filter((a) => {
-      if (a.contentId && html.includes(a.contentId.replace(/^<|>$/g, ""))) return false;
+      if (usesCid(html, a.contentId)) return false;
       return true;
     });
   });

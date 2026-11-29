@@ -69,6 +69,9 @@ return { checked: box().checked, enabled: s.config.enabled, available: s.availab
     spark.close_settings(m)
 
     # ⌘L locks: the cover, the mail underneath inert, the reason, the saved state; no switch to Thunderbird.
+    # Touch ID answers "no" meanwhile: the cover asks as soon as Ember is focused again (the toggle below does
+    # that), and a "yes" would unlock it before it's checked.
+    auth('fail')
     result['manual'] = page(r'''
 await until(() => document.querySelector('.sidebar button[aria-label="Lock Ember"]'), 5000);
 const button = !!document.querySelector('.sidebar button[aria-label="Lock Ember"]');

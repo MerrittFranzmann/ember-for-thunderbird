@@ -1,5 +1,6 @@
 <script lang="ts">
   import { store } from "../lib/store.svelte";
+  import { lock } from "../lib/lock.svelte";
   import HistoryPanel from "./HistoryPanel.svelte";
   import { loadMessageBody } from "../lib/message-data";
   import { extractBodies, splitMessageHistory } from "../lib/body";
@@ -227,6 +228,7 @@
     clearTimeout(markTimer);
     if (!store.settings.autoMarkRead || !messages.some((m) => m.read === false)) return;
     markTimer = setTimeout(() => {
+      if (lock.covering) return; // locked meanwhile: nobody read it
       if (store.readerOpen && store.selected?.key === c.key) store.setRead([store.selected], true);
     }, store.settings.markReadDelay);
   }

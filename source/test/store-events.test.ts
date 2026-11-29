@@ -40,6 +40,19 @@ describe("cache freshness during Thunderbird events", () => {
     expect(store.get(1)).toBeUndefined();
     expect(store.loadedCount).toBe(0);
   });
+  it("follows the open folder when it's renamed, and goes home when it's deleted", async () => {
+    const store = await initialized();
+    backend.messages.list.mockResolvedValue({ id: null, messages: [] });
+    await store.setView({ kind: "folder", folderId: "work://Projects/2026" });
+    const renamed = backend.folders.onRenamed.addListener.mock.calls[0][0];
+    renamed({ id: "work://Projects" }, { id: "work://Clients" });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(store.view).toEqual({ kind: "folder", folderId: "work://Clients/2026" });
+    const deleted = backend.folders.onDeleted.addListener.mock.calls[0][0];
+    deleted({ id: "work://Clients/2026" });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(store.view.kind).not.toBe("folder");
+  });
   it("does not restart an attachment scan every time new mail arrives", async () => {
     const store = await initialized();
     const current = { ...message(1), date: new Date() };

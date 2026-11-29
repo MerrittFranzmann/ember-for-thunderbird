@@ -27,6 +27,15 @@ export class FocusService {
   }
 
   /** Work out the state again (`network`: ask which network first) and save it. */
+  /** At start: Thunderbird's own alerts off again when Ember announces mail (an update put them back), right
+   *  away rather than with the full refresh, which waits for start-up and reads the network. */
+  async applyAlerts() {
+    const announce = sparkAnnounces(await this.settings());
+    if (announce === this.announcing) return;
+    this.announcing = announce;
+    await Promise.resolve(this.experiment?.setMailAlerts(!announce)).catch(() => {});
+  }
+
   async refresh({ network = false } = {}): Promise<FocusState> {
     const s = await this.settings();
     if (this.experiment && (network || !this.networkAt || Date.now() - this.networkAt > NETWORK_TTL)) {
@@ -64,6 +73,12 @@ export class FocusService {
     const messages: any[] = (list?.messages || []).filter((m: any) => m.read === false && !isSpamSender(spam, m.author) && shouldNotify(s, state, { author: m.author, subject: m.subject, accountId: m.folder?.accountId ?? folder?.accountId, junk: m.junk }));
     if (!messages.length) return;
     const name = (author: string) => String(author || "").replace(/\s*<[^>]*>\s*$/, "").replace(/^"|"$/g, "").trim() || author;
+    // Locked (Touch ID): say that mail came, not who sent it or what it's about.
+    const locked = !!(await Promise.resolve(this.native.sparkLock?.state?.()).catch(() => null))?.locked;
+    if (locked) {
+      await this.notify(messages.length === 1 ? PREFIX + messages[0].id : `${PREFIX}many`, messages.length === 1 ? "New email" : `${messages.length} new emails`, "Unlock Ember to read it.");
+      return;
+    }
     if (messages.length > 3) {
       await this.notify(`${PREFIX}many`, `${messages.length} new emails`, messages.slice(0, 3).map((m) => `${name(m.author)}: ${m.subject}`).join("\n"));
       return;

@@ -112,6 +112,12 @@ describe("the background's Focus", () => {
     expect(n.notifications.create).toHaveBeenCalledExactlyOnceWith("spark-mail:1", { type: "basic", title: "Boss", message: "Call me" });
     expect(n.storage.local.set).toHaveBeenCalledWith({ focusState: expect.objectContaining({ quiet: true }) });
   });
+  it("doesn't show who wrote or what about while Ember is locked", async () => {
+    const n: any = { ...native({ quietHours: "always", letThroughPeople: ["boss@work.org"] }), sparkLock: { state: vi.fn(async () => ({ locked: true })) } };
+    const focus = new FocusService(n, vi.fn(), vi.fn());
+    await focus.received({ specialUse: ["inbox"], accountId: "a" }, { messages: [{ id: 1, read: false, author: "Boss <boss@work.org>", subject: "Offer letter", folder: { accountId: "a" } }] });
+    expect(n.notifications.create).toHaveBeenCalledExactlyOnceWith("spark-mail:1", { type: "basic", title: "New email", message: "Unlock Ember to read it." });
+  });
   it("leaves new mail to Thunderbird when Focus isn't set, and puts its alerts back", async () => {
     const n = native({});
     const focus = new FocusService(n, vi.fn(), vi.fn());

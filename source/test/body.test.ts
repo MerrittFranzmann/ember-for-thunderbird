@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { extractBodies, splitQuotedText, textToHtml } from "../src/lib/body";
+import { extractBodies, splitQuotedText, textToHtml, usesCid } from "../src/lib/body";
 
 describe("conversation rendering", () => {
   it("separates trailing quoted history", () => {
@@ -36,5 +36,16 @@ describe("Apple Mail text around a file", () => {
     const b = extractBodies({ contentType: "multipart/alternative", parts: [part("text/plain", "Before\nAfter"), { contentType: "multipart/mixed", parts: [part("text/html", "<html><body><p>Before</p></body></html>"), part("application/pdf", undefined, "plan.pdf"), part("text/html", "<html><body style='x'><p>After</p></body></html>")] }] } as any);
     expect(b.html).toContain("Before"); expect(b.html).toContain("<p>After</p>");
     expect(b.text).toBe("Before\nAfter");
+  });
+});
+
+describe("inline parts", () => {
+  it("counts only a real cid: reference, not the id appearing in the text", () => {
+    expect(usesCid('<img src="cid:logo@x">', "<logo@x>")).toBe(true);
+    expect(usesCid("<td style=\"background:url(cid:LOGO@X)\">", "<logo@x>")).toBe(true);
+    expect(usesCid("<p>See report.pdf, attached.</p>", "<report.pdf>")).toBe(false);
+    expect(usesCid('<img src="cid:10">', "<1>")).toBe(false);
+    expect(usesCid('<img src="cid:1">', "<1>")).toBe(true);
+    expect(usesCid("<p>hi</p>", undefined)).toBe(false);
   });
 });

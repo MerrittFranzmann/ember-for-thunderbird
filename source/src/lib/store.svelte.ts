@@ -22,7 +22,7 @@ import { attachmentCutoff, collectAttachments, excludedAttachmentFolders, isRece
 import type { FileKind, FileGrouping } from "./attachment-library";
 import { libraryLinks, type LinkGrouping, type LinkService, type ReceivedLink } from "./link-library";
 import { ignoredSenders, isBulk, parseUnsubscribe, writtenTo, type SenderSummary, type Unsubscribe } from "./ignored-senders";
-import { matchesSearchHeader, type SearchFilters } from "./mail-search";
+import { matchesSearchHeader, searchTerms, type SearchFilters } from "./mail-search";
 import { keepMessage, messageKey, type CacheStatus } from "./local-mail-cache";
 import { perf } from "./perf-recorder";
 import { errorLog } from "./error-log";
@@ -36,6 +36,7 @@ import type { UpdateStatus } from "./update-service";
 import type { FollowUp } from "./follow-ups";
 import { FOCUS_DEFAULTS, letThrough, type FocusSettings, type FocusState } from "./focus";
 import { LOCK_DEFAULTS, type LockSettings } from "./lock";
+import { lock } from "./lock.svelte";
 import { again, cameBack, defer, failureText, forget, prune, remember, RETRY_EVERY_MS, settle, waiting, type ArchiveIntents } from "./archive-intents";
 import type {
   Category,
@@ -434,6 +435,12 @@ export class Store {
   private viewCache = new ViewCache();
   private scrollPositions = new Map<string, number>();
   private pendingLoad: { token: number; headers: Map<MessageId, MessageHeader>; changes: Map<MessageId, MessageHeader | null> } | null = null;
+  /** Emails moved or deleted while a list loads: every copy of them in it (saved copies have their own ids) goes at the swap. */
+  private dropFromPending(keys: Set<string>) {
+    const pending = this.pendingLoad;
+    if (!pending || !keys.size) return;
+    for (const [id, header] of pending.headers) if (keys.has(messageKey(header))) pending.changes.set(id, null);
+  }
   private hidden = new Set<MessageId>();
   /** What the user archived, by Message-ID, for a few days (archive-intents.ts): one that comes back is archived again. */
   private archiveIntents: ArchiveIntents = {};
@@ -569,8 +576,9 @@ export class Store {
       if (focusHides && this.hiddenByFocus(conversation)) return false;
       if (tripFolds && conversation.ids.every((id) => { const m = this.get(id); return !!m && folded.has(aiKey(m)); })) return false;
       if (pinned) return conversation.flagged && (!inbox || this.inboxOfAccount(conversation.latest.folder?.accountId) === inbox);
-      // Pinned mail lives in Pins, except what was asked to the top of the inbox.
-      if (this.isInboxView() && conversation.flagged && !(hasMarks && this.isTop(conversation))) return false;
+      // Pinned mail lives in Pins, except what was asked to the top of the inbox — and a conversation with a
+      // newer, unpinned reply (Pins lists only pinned emails, so that reply would show nowhere).
+      if (this.isInboxView() && conversation.flagged && conversation.latest.flagged && !(hasMarks && this.isTop(conversation))) return false;
       if (view.kind === "category" && (inbox ? this.conversationGroup(conversation, inbox) : conversation.cat) !== view.cat) return false;
       if (!filter) return true;
       return filter === "reading" ? !this.aiSignalOf(conversation, "promotion") : this.aiSignalOf(conversation, filter);
@@ -1010,7 +1018,10 @@ export class Store {
     this.identities = ids;
   }
 
+  /** When each folder's unread count last came from Thunderbird's own event (newer than a refresh begun before it). */
+  private unreadEventAt = new Map<string, number>();
   async refreshUnread() {
+    const startedAt = Date.now();
     const out: Record<string, number> = {};
     await Promise.all(
       Array.from(this.folderById.values()).map(async (f) => {
@@ -1023,12 +1034,16 @@ export class Store {
         }
       }),
     );
+    // A count Thunderbird reported while this ran is newer than what this read: keep it.
+    for (const [id, at] of this.unreadEventAt) if (at >= startedAt && id in this.unread) out[id] = this.unread[id];
     this.unread = out;
   }
 
   /** Every account's inbox, or only the Work or Personal accounts'. */
   inboxFolders(inbox?: InboxId): MailFolder[] {
     const out: MailFolder[] = [];
+    // Without Work and Personal (the split turned off, an account removed) a Work view is every inbox, not none.
+    if (!this.split) inbox = undefined;
     for (const a of this.accounts) if (!inbox || this.inboxOfAccount(a.account.id) === inbox) for (const f of a.primary) if (f.role === "inbox") out.push(f.folder);
     return out;
   }
@@ -1788,24 +1803,32 @@ export class Store {
             for (const message of saved.messages) if (this.roleOfFolder(message.folder?.id) !== "junk") next.set(message.id, message);
             this.dataset = new Map(next); this.hasLoadedView = true; this.loadedCount = next.size; this.rev++;
           }
-          const native = !v.filters?.hasAttachments && typeof api.sparkSearch?.search === "function";
+          // Thunderbird's engine needs words: with only filters (a sender, dates, Unread) it answers nothing.
+          const native = !v.filters?.hasAttachments && searchTerms(v.query).length > 0 && typeof api.sparkSearch?.search === "function";
           let searched = false;
           if (native) {
             // Thunderbird's own search engine: subjects, senders and recipients first (instant), then bodies.
             const keep = this.searchKeep(v.filters);
+            // Dates narrow Thunderbird's search itself (a day wider each side; `keep` applies them exactly), so
+            // its 2,000 newest hits aren't spent on mail outside them.
+            const day = (iso: string | undefined, by: number) => { const t = iso ? Date.parse(iso) : NaN; return Number.isFinite(t) ? new Date(t + by * 86400000).toISOString() : undefined; };
+            const range = { after: day(v.filters?.after, -1), before: day(v.filters?.before, 1) };
+            const filtered = Object.entries(v.filters || {}).some(([, value]) => (Array.isArray(value) ? value.length > 0 : !!value));
             this.nativeSearching = true;
-            const quick = await api.sparkSearch.search(v.query, { headersOnly: true, limit: 2000 }).catch(() => null);
+            const quick = await api.sparkSearch.search(v.query, { headersOnly: true, limit: 2000, ...range }).catch(() => null);
             if (token !== this.loadToken) return;
             if (quick && !quick.interrupted) {
               for (const message of quick.messages) if (keep(message)) next.set(message.id, message);
               this.dataset = new Map(next); this.hasLoadedView = true; this.loadedCount = next.size; this.rev++;
             }
-            const full = await api.sparkSearch.search(v.query, { limit: 2000 }).catch(() => null);
+            const full = await api.sparkSearch.search(v.query, { limit: 2000, ...range }).catch(() => null);
             if (token !== this.loadToken) return;
             this.nativeSearching = false;
             if (full && !full.interrupted) {
               for (const message of full.messages) if (keep(message)) next.set(message.id, message);
-              searched = true;
+              // Cut at 2,000 before a filter (a sender, Unread, an account) was applied: the rest may hold more
+              // matches, so the full search runs too.
+              searched = !(filtered && full.total > full.messages.length);
             }
           }
           if (!searched) await this.runSearch(v.query, token, next, v.filters);
@@ -1995,6 +2018,8 @@ export class Store {
   private async takeOpenRequest(request?: { id?: number; missing?: boolean; at: number }) {
     if (!request || Date.now() - request.at > 30000) return;
     await api.storage.local.remove("sparkOpenMessage").catch(() => {});
+    // Locked: open it once unlocked, not behind the lock (opening marks it read and loads its images).
+    if (!(await lock.uncovered())) return;
     if (request.missing) { this.shown = true; this.toast({ text: "That email isn't in Thunderbird any more.", kind: "info" }); return; }
     if (request.id !== undefined) await this.openMessage(request.id);
   }
@@ -2658,7 +2683,9 @@ export class Store {
       this.viewCache.update(m, changed);
       const pending = this.pendingLoad?.headers.get(m.id);
       if (pending) Object.assign(pending, changed);
-      if (this.pendingLoad && (pending || this.dataset.has(m.id) || this.inView(m))) {
+      // Spam that isn't listed stays out of a list still loading (the swap doesn't check for spam again).
+      const hiddenSpam = !h && !pending && this.hiddenJunk({ ...m, ...changed }) && this.view.kind !== "folder" && this.view.kind !== "mailbox";
+      if (this.pendingLoad && !hiddenSpam && (pending || this.dataset.has(m.id) || this.inView(m))) {
         // Keyed by the listed header's own id (a cached one may carry a stand-in id), never a duplicate.
         const own = h || pending;
         this.pendingLoad.changes.set(own?.id ?? m.id, { ...m, ...own, ...changed });
@@ -2673,6 +2700,9 @@ export class Store {
         if (differs && !(readOnly && this.patchUnread([h.id]))) this.bump();
       } else if ((this.view.kind === "pinned" || (this.view.kind === "category" && this.view.cat === "pinned")) && this.inView(m)) {
         this.add([m]);
+      } else if (changed.junk === false && this.inView({ ...m, ...changed })) {
+        // Marked "not junk" (here or elsewhere): it belongs in the list it was hidden from.
+        this.add([{ ...m, ...changed }]);
       }
     });
     msgs.onMoved.addListener(async (orig: MessageList, moved: MessageList) => {
@@ -2703,6 +2733,8 @@ export class Store {
         this.hidden.delete(m.id);
       }
       for (const id of removedIds) { this.dataset.delete(id); this.related.delete(id); }
+      // A list still loading may hold saved copies under their own ids: those go too at the swap.
+      this.dropFromPending(oldKeys);
       const add = b.filter((m) => this.inView(m));
       if (add.length) {
         this.add(add);
@@ -2736,18 +2768,32 @@ export class Store {
         this.dataset.delete(m.id);
         this.hidden.delete(m.id);
       }
+      this.dropFromPending(keys);
       this.bump();
     });
     api.folders.onFolderInfoChanged?.addListener((folder: MailFolder, info: any) => {
       if (info && typeof info.unreadMessageCount === "number") {
+        this.unreadEventAt.set(folder.id, Date.now());
         this.unread = { ...this.unread, [folder.id]: info.unreadMessageCount };
       }
       if (info && typeof info.totalMessageCount === "number") this.noteFolderTotal(folder, info.totalMessageCount);
     });
-    const refreshAccounts = () => this.loadAccounts().catch(() => {});
+    // Adding an account creates a dozen folders at once: one reload of the accounts for the lot.
+    let accountsTimer: ReturnType<typeof setTimeout> | undefined;
+    const refreshAccounts = () => { clearTimeout(accountsTimer); accountsTimer = setTimeout(() => void this.loadAccounts().catch(() => {}), 300); };
+    // The open folder renamed (its id is its path) or deleted: follow it, or go home, instead of a dead id.
+    const follow = (oldId: string | undefined, newId: string | null) => {
+      const v = this.view;
+      if (v.kind !== "folder" || !oldId || (v.folderId !== oldId && !v.folderId.startsWith(`${oldId}/`))) { refreshAccounts(); return; }
+      clearTimeout(accountsTimer);
+      void this.loadAccounts().catch(() => {}).then(() => {
+        if (this.view !== v) return;
+        void this.setView(newId ? { ...v, folderId: newId + v.folderId.slice(oldId.length) } : this.homeView());
+      });
+    };
     api.folders.onCreated?.addListener(refreshAccounts);
-    api.folders.onDeleted?.addListener(refreshAccounts);
-    api.folders.onRenamed?.addListener(refreshAccounts);
+    api.folders.onDeleted?.addListener((folder: MailFolder) => follow(folder?.id, null));
+    api.folders.onRenamed?.addListener((orig: MailFolder, renamed: MailFolder) => follow(orig?.id, renamed?.id ?? null));
     api.accounts.onCreated?.addListener(refreshAccounts);
     api.accounts.onDeleted?.addListener(refreshAccounts);
   }

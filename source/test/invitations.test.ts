@@ -104,3 +104,20 @@ describe("calendar invitation preview", () => {
     expect(() => parseInvitations("x".repeat(1024 * 1024 + 1))).toThrow("too large");
   });
 });
+
+describe("repeat rules that would never end", () => {
+  const invite = (rule: string) => ["BEGIN:VCALENDAR", "METHOD:REQUEST", "BEGIN:VEVENT", "UID:loop@x", "SUMMARY:Loop", "DTSTART:20261201T100000Z", "DTEND:20261201T110000Z", `RRULE:${rule}`, "ORGANIZER:mailto:o@x.example", "END:VEVENT", "END:VCALENDAR"].join("\r\n");
+  it("reads them without expanding (a date that never exists, or stepping by seconds)", () => {
+    const started = Date.now();
+    for (const rule of ["FREQ=DAILY;BYMONTH=2;BYMONTHDAY=30", "FREQ=SECONDLY;BYMONTH=2;BYMONTHDAY=29;BYDAY=MO", "FREQ=MINUTELY"]) {
+      const [event] = parseInvitations(invite(rule), new Set(), Date.parse("2026-11-20T00:00:00Z"));
+      expect(event.title).toBe("Loop");
+      expect(event.next?.start).toBe(Date.parse("2026-12-01T10:00:00Z"));
+    }
+    expect(Date.now() - started).toBeLessThan(2000);
+  });
+  it("still expands ordinary weekly series", () => {
+    const [event] = parseInvitations(invite("FREQ=WEEKLY"), new Set(), Date.parse("2026-12-09T00:00:00Z"));
+    expect(event.next?.start).toBe(Date.parse("2026-12-15T10:00:00Z"));
+  });
+});

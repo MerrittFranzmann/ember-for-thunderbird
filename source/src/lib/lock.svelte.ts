@@ -49,6 +49,12 @@ class PageLock {
 
   async lockNow() { await this.experiment?.lock().catch(() => {}); }
 
+  /** Waits until nothing covers the mail (unlocked), up to `maxMs`; whether it's uncovered. */
+  async uncovered(maxMs = 10 * 60000): Promise<boolean> {
+    for (const until = Date.now() + maxMs; this.covering && Date.now() < until;) await new Promise((resolve) => setTimeout(resolve, 400));
+    return !this.covering;
+  }
+
   /** Touch ID (or the Mac's password) to change the lock itself. macOS shows "Thunderbird is trying to <prompt>." */
   async verify(prompt: string): Promise<boolean> {
     if (!this.experiment) return true;

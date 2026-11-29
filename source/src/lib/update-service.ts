@@ -35,35 +35,48 @@ export class UpdateService {
 
   /** Read the release folder. A newer version installs when Ember isn't in use ("auto"), or right away
    *  ("now", the sidebar's Update now). A temporarily installed (development) Ember only updates on "now". */
-  check(install: "auto" | "now" | "never" = "auto"): Promise<UpdateStatus | null> {
+  /** `fresh`: ask GitHub now rather than reuse the last hour's answer (Check now). */
+  check(install: "auto" | "now" | "never" = "auto", fresh = false): Promise<UpdateStatus | null> {
     // The background starts several ways at once (start-up, install, wake-up): one check at a time,
     // and a check already running answers the others (except Update now, which goes next).
     if (this.running && install !== "now") return this.running;
-    const next = (this.running ?? Promise.resolve(null)).catch(() => null).then(() => this.run(install));
+    const next = (this.running ?? Promise.resolve(null)).catch(() => null).then(() => this.run(install, fresh));
     this.running = next;
     void next.catch(() => {}).then(() => { if (this.running === next) this.running = null; });
     return next;
   }
   private running: Promise<UpdateStatus | null> | null = null;
 
-  private async run(install: "auto" | "now" | "never"): Promise<UpdateStatus | null> {
+  private async run(install: "auto" | "now" | "never", fresh = false): Promise<UpdateStatus | null> {
     if (!this.available) return null;
     const { autoUpdate, updateFolder } = await this.native.storage.local.get({ autoUpdate: true, updateFolder: "" });
     const folder = updateFolder || undefined;
     let status: UpdateStatus;
     let temporary = false;
     try {
-      const result = await this.experiment.check(folder, install === "now");
+      const result = await this.experiment.check(folder, install === "now" || fresh);
       temporary = result.temporary;
       status = { checkedAt: Date.now(), current: result.current, ready: result.newer ? result.version : null };
     } catch (error: any) {
       status = { checkedAt: Date.now(), current: this.native.runtime.getManifest().version, ready: null, error: String(error?.message || error) };
     }
     await this.native.storage.local.set({ updateStatus: status });
-    if (status.ready && (install === "now" || (install === "auto" && autoUpdate && !temporary && !(await this.inUse())))) {
+    if (status.ready && install === "now") {
+      // Update now still never cuts off an email being sent, or throws away one being written.
+      const why = await this.blocked();
+      if (why) { const held = { ...status, error: why }; await this.native.storage.local.set({ updateStatus: held }); return held; }
       return this.install(status, folder);
     }
+    if (status.ready && install === "auto" && autoUpdate && !temporary && !(await this.inUse())) return this.install(status, folder);
     return status;
+  }
+
+  /** Why Update now must wait, if it must. */
+  private async blocked(): Promise<string | null> {
+    if (await this.busy().catch(() => false)) return "An email is being sent. Update again in a moment.";
+    let writing = false;
+    try { writing = !!(await this.native.runtime.sendMessage({ type: "spark:writing" })); } catch { /* no Ember page */ }
+    return writing ? "Send or close what you're writing (an email or an event) first, then update." : null;
   }
 
   /** The Ember page answers whether it's in use; with no Ember page open, it isn't. */

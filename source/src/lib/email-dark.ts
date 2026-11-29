@@ -118,5 +118,6 @@ export function adaptToDark(doc: Document, canvas: RGB): number {
 
 /** Canvas and base colours for "native" dark emails; inserted first so the email's own rules win. */
 export function nativeDarkCss(canvas: RGB): string {
-  return `html{background:${css(canvas)};color:#dee3eb;}a{color:#439fff;}`;
+  // body too: Ember's base sheet gives body black text, which every element inherits.
+  return `html{background:${css(canvas)};color:#dee3eb;}body{color:#dee3eb;}a{color:#439fff;}`;
 }

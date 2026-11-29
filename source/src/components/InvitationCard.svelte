@@ -10,7 +10,16 @@
   let { messageId, accountId, date, subject = "", full, attachments }: { messageId: number; accountId?: string; date?: Date | string; subject?: string; full: MessagePart; attachments: MessageAttachment[] } = $props();
   // The calendar text each event came from, to build its reply.
   let eventSources = new Map<string, string>();
-  let responses = $state<Record<string, Partstat>>({});
+  // Saved answers: { partstat, sequence } (older versions saved the partstat alone, for version 0).
+  let responses = $state<Record<string, Partstat | { partstat: Partstat; sequence: number }>>({});
+  /** The answer saved for this invitation, unless the organizer has sent a newer version since (a moved
+   *  meeting resets everyone's answer: it must ask again, not say "You accepted"). */
+  function savedAnswer(key: string, invitation: Invitation): Partstat | undefined {
+    const value = responses[key];
+    if (!value) return undefined;
+    const { partstat, sequence } = typeof value === "string" ? { partstat: value, sequence: 0 } : value;
+    return sequence >= (invitation.sequence || 0) ? partstat : undefined;
+  }
   let responding = $state("");
   const eventKey = (invitation: Invitation) => `${invitation.uid}|${invitation.recurrenceId}`;
   $effect(() => { api.storage.local.get("rsvpResponses").then((s: any) => { responses = s.rsvpResponses || {}; }).catch(() => {}); });
@@ -186,8 +195,9 @@
       }
       // Read-modify-write: other cards (and earlier responses) share this map.
       const saved = ((await api.storage.local.get("rsvpResponses").catch(() => ({}))) as any).rsvpResponses || {};
-      responses = { ...saved, ...responses, [key]: partstat };
-      await api.storage.local.set({ rsvpResponses: { ...saved, [key]: partstat } }).catch(() => {});
+      const answer = { partstat, sequence: invitation.sequence || 0 };
+      responses = { ...saved, ...responses, [key]: answer };
+      await api.storage.local.set({ rsvpResponses: { ...saved, [key]: answer } }).catch(() => {});
       answered = { ...answered, [key]: partstat };
       changing = { ...changing, [key]: false };
       noteOpen = false; note = "";
@@ -252,7 +262,7 @@
     {:else}
       {#each invitations as invitation, index (`${invitation.uid}:${invitation.recurrenceId}:${index}`)}
         {@const key = eventKey(invitation)}
-        {@const answer = currentAnswer({ session: answered[key], server: status, saved: status === null ? responses[key] : undefined, invitation: invitation.response })}
+        {@const answer = currentAnswer({ session: answered[key], server: status, saved: status === null ? savedAnswer(key, invitation) : undefined, invitation: invitation.response })}
         {@const later = newer[key]}
         {@const stale = !!later || !!status?.outOfDate}
         {@const overlaps = busy[key]}
