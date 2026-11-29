@@ -23,8 +23,11 @@ export class ReminderService {
    *  (Thunderbird wakes the background every few minutes). */
   async start() {
     if (!this.available) return;
-    if (!(await this.native.alarms.get(REFRESH))) await this.native.alarms.create(REFRESH, { periodInMinutes: 15 });
-    if (Date.now() - await this.read("reminderRefreshedAt", 0) > 10 * 60000) await this.refresh();
+    // No refresh alarm: Thunderbird restarted (alarms don't survive that), so the meetings' own alarms are gone
+    // too: refresh even if the last one was minutes ago.
+    const restarted = !(await this.native.alarms.get(REFRESH));
+    if (restarted) await this.native.alarms.create(REFRESH, { periodInMinutes: 15 });
+    if (restarted || Date.now() - await this.read("reminderRefreshedAt", 0) > 10 * 60000) await this.refresh();
   }
 
   async refresh() {

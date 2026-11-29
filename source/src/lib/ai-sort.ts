@@ -87,14 +87,42 @@ export function clefGroup(body: any, inbox: InboxId): AiGroupAnswer | null {
   return confidence === null ? null : [vocabularyKey(inbox), id, Math.round(confidence * 100)];
 }
 
+/** Where an email's group answer for an inbox is saved: per inbox (one email in a Work and a Personal account
+ *  is asked about once for each), under "vocabulary|Message-ID". */
+export const groupKey = (message: Pick<MessageHeader, "headerMessageId">, inbox: InboxId) => `${vocabularyKey(inbox)}|${aiKey(message)}`;
+/** The saved group answer for this inbox's current groups (older versions saved it under the Message-ID alone). */
+function groupAnswer(groups: AiGroups | undefined, message: Pick<MessageHeader, "headerMessageId">, inbox: InboxId): AiGroupAnswer | undefined {
+  const vocab = vocabularyKey(inbox);
+  const answer = groups?.[groupKey(message, inbox)] ?? groups?.[aiKey(message)];
+  return answer?.[0] === vocab ? answer : undefined;
+}
+
 /** Clef's group for an email when it's for this inbox's current groups and sure enough, else null. */
 export function aiGroup(groups: AiGroups | undefined, message: Pick<MessageHeader, "headerMessageId">, inbox: InboxId): string | null {
-  const answer = groups?.[aiKey(message)];
-  return answer && answer[0] === vocabularyKey(inbox) && answer[2] >= AI_MIN_CONFIDENCE * 100 ? answer[1] : null;
+  const answer = groupAnswer(groups, message, inbox);
+  return answer && answer[1] && answer[2] >= AI_MIN_CONFIDENCE * 100 ? answer[1] : null;
 }
 
 /** Whether an email of this inbox has a group answer for its current groups (sure or not). */
-export const hasGroupAnswer = (groups: AiGroups, message: Pick<MessageHeader, "headerMessageId">, inbox: InboxId) => groups[aiKey(message)]?.[0] === vocabularyKey(inbox);
+export const hasGroupAnswer = (groups: AiGroups, message: Pick<MessageHeader, "headerMessageId">, inbox: InboxId) => !!groupAnswer(groups, message, inbox);
+/** Asked, but no usable group came back: saved so it isn't asked again (it never counts as a group). */
+export const noGroup = (inbox: InboxId): AiGroupAnswer => [vocabularyKey(inbox), "", 0];
+
+/** Saved answers without what's long gone: answers older than `days` for email no longer saved, and group
+ *  answers of email with no answer left. */
+export function pruneAnswers(answers: AiAnswers, groups: AiGroups, keep: Set<string>, now = Date.now(), days = 120): { answers: AiAnswers; groups: AiGroups; dropped: number } {
+  const cutoff = Math.floor((now - days * 86400000) / 60000);
+  const nextAnswers: AiAnswers = {}, nextGroups: AiGroups = {};
+  let dropped = 0;
+  for (const [key, answer] of Object.entries(answers)) {
+    if (keep.has(key) || !(Number(answer[2]) < cutoff)) nextAnswers[key] = answer; else dropped++;
+  }
+  for (const [key, group] of Object.entries(groups)) {
+    const id = key.includes("|") ? key.slice(key.indexOf("|") + 1) : key;
+    if (id in nextAnswers || keep.has(id)) nextGroups[key] = group; else dropped++;
+  }
+  return { answers: nextAnswers, groups: nextGroups, dropped };
+}
 
 const unit = (value: unknown) => { const n = Number(value); return Number.isFinite(n) ? Math.max(0, Math.min(1, n)) : null; };
 /** The category, its confidence and the signals' probabilities from Cloudflare's answer, or null. */

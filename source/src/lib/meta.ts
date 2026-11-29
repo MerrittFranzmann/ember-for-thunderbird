@@ -20,6 +20,9 @@ const DB_NAME = "spark-meta";
 const STORE = "meta";
 const VERSION = 1;
 const META_SCHEMA = 3; // bump to invalidate cached classifications
+/** Records written longer ago than this (each carries when, as `at`) are dropped at start-up: the store was never
+ *  pruned, and all of it is read into memory every time. Old mail viewed again is simply read again. */
+const META_KEEP_MS = 180 * 86400000;
 
 function keyOf(m: MessageHeader): string {
   return m.headerMessageId ? m.headerMessageId : `envelope:${messageKey(m)}`;
@@ -95,10 +98,21 @@ export class MetaCache {
       const store = this.db!.transaction(STORE, "readonly").objectStore(STORE);
       const keys = store.getAllKeys(), values = store.getAll();
       values.onsuccess = () => {
-        const all = values.result as (MessageMeta & { v?: number })[];
+        const all = values.result as (MessageMeta & { v?: number; at?: number })[];
         const ids = keys.result; // same key order as the values
-        if (ids?.length === all.length) for (let i = 0; i < all.length; i++) if (all[i]?.v === META_SCHEMA) this.mem.set(String(ids[i]), this.shareStrings(all[i]));
+        const cutoff = Date.now() - META_KEEP_MS;
+        const stale: IDBValidKey[] = [];
+        if (ids?.length === all.length) {
+          for (let i = 0; i < all.length; i++) {
+            if (all[i]?.v === META_SCHEMA && !(all[i].at! < cutoff)) this.mem.set(String(ids[i]), this.shareStrings(all[i]));
+            else stale.push(ids[i]);
+          }
+        }
         resolve();
+        // Old schema or long unused: removed (after start-up's reads, in the background).
+        if (stale.length) setTimeout(() => {
+          try { const removing = this.db!.transaction(STORE, "readwrite").objectStore(STORE); for (const key of stale) removing.delete(key); } catch { /* next start */ }
+        }, 30000);
       };
       values.onerror = () => resolve();
     });
@@ -280,7 +294,7 @@ export class MetaCache {
     const threading = !previous || previous.cat !== meta.cat || JSON.stringify(previous.refs || []) !== JSON.stringify(meta.refs || []);
     this.groupingChanged ||= threading || !!previous.hasAtt !== !!meta.hasAtt;
     this.threadingChanged ||= threading;
-    const v = this.shareStrings({ ...meta, v: META_SCHEMA } as MessageMeta);
+    const v = this.shareStrings({ ...meta, v: META_SCHEMA, at: Date.now() } as MessageMeta);
     this.mem.set(k, v);
     this.dirty.push([k, v]);
     if (!this.flushTimer) this.flushTimer = setTimeout(() => this.flush(), 800);

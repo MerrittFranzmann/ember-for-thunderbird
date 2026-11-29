@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { displayName, initials, listDate, normSubject, parseAddr, splitAddrs } from "../src/lib/format";
+import { displayName, initials, listDate, normSubject, parseAddr, splitAddressList, splitAddrs } from "../src/lib/format";
 
 describe("addresses", () => {
   it("parses name + email", () => {
@@ -34,5 +34,21 @@ describe("listDate", () => {
     expect(listDate(new Date(2026, 9, 22, 9, 5), now)).toMatch(/Thu/);
     expect(listDate(new Date(2026, 5, 2), now)).toMatch(/Jun/);
     expect(listDate(new Date(2024, 5, 2), now)).toMatch(/2024/);
+  });
+});
+
+describe("addresses typed or pasted into a recipient field", () => {
+  const emails = (s: string) => splitAddressList(s).map((a) => (a.name ? `${a.name} <${a.email}>` : a.email));
+  it("keeps Outlook's Last, First names whole", () => {
+    expect(emails("Smith, John <john@fabrikam.example>; Doe, Jane <jane@fabrikam.example>")).toEqual(["Smith, John <john@fabrikam.example>", "Doe, Jane <jane@fabrikam.example>"]);
+  });
+  it("splits lines, tabs, spaces between bare addresses, and a group", () => {
+    expect(emails("a@x.example\nb@y.example\tc@z.example")).toEqual(["a@x.example", "b@y.example", "c@z.example"]);
+    expect(emails("a@x.example b@y.example")).toEqual(["a@x.example", "b@y.example"]);
+    expect(emails("Team: a@x.example, b@y.example;")).toEqual(["a@x.example", "b@y.example"]);
+  });
+  it("adds each address once, whatever its case", () => {
+    expect(emails("A@x.example, a@x.example")).toEqual(["A@x.example"]);
+    expect(emails('"Hopper, Grace" <g@x.org>, ada@x.org')).toEqual(["Hopper, Grace <g@x.org>", "ada@x.org"]);
   });
 });

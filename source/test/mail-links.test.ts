@@ -109,6 +109,11 @@ describe("the links Experiment", () => {
     expect(req([`GET /email/${code} HTTP/1.1`, "Host: evil.example:47391"]).status).toBe(403); // DNS rebinding
     expect(req([`GET /email/${code} HTTP/1.1`, "Host: 127.0.0.1:47391", "Sec-Fetch-Mode: no-cors", "Sec-Fetch-Dest: image"]).status).toBe(403);
     expect(req([`GET /email/${code} HTTP/1.1`, "Host: 127.0.0.1:47391", "Sec-Fetch-Mode: navigate", "Sec-Fetch-Dest: iframe"]).status).toBe(403);
+    // From another site: a click (user activation) opens; the page's own script navigating here doesn't.
+    const nav = ["Sec-Fetch-Mode: navigate", "Sec-Fetch-Dest: document"];
+    expect(req([`GET /email/${code} HTTP/1.1`, "Host: 127.0.0.1:47391", ...nav, "Sec-Fetch-Site: cross-site", "Sec-Fetch-User: ?1"]).status).toBe(200);
+    expect(req([`GET /email/${code} HTTP/1.1`, "Host: 127.0.0.1:47391", ...nav, "Sec-Fetch-Site: cross-site"]).status).toBe(403);
+    expect(req([`GET /email/${code} HTTP/1.1`, "Host: 127.0.0.1:47391", ...nav, "Sec-Fetch-Site: none"]).status).toBe(200);
     expect(req([`POST /email/${code} HTTP/1.1`, "Host: 127.0.0.1:47391"]).status).toBe(405);
     expect(req([`HEAD /email/${code} HTTP/1.1`, "Host: 127.0.0.1:47391"])).toEqual({ status: 200, page: "open" }); // a preview never opens
     expect(req(["GET /email/ABC HTTP/1.1", "Host: 127.0.0.1:47391"]).status).toBe(404);

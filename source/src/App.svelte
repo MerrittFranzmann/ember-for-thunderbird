@@ -95,6 +95,11 @@
     window.addEventListener("pointerdown", input, true);
     window.addEventListener("keydown", input, true);
     api.runtime.onMessage?.addListener(inUse);
+    // A meeting changed here (declined, moved, cancelled, held by an agent): the background's meeting reminders
+    // and briefs are planned again, or a declined 2:00 meeting still reminds at 1:55.
+    let remindersTimer: ReturnType<typeof setTimeout> | undefined;
+    const calendarChanged = () => { clearTimeout(remindersTimer); remindersTimer = setTimeout(() => void api.runtime.sendMessage({ type: "spark:reminders" }).catch(() => {}), 1500); };
+    window.addEventListener("spark:calendar-changed", calendarChanged);
     // Hidden or minimized for a few minutes: release caches that reload quickly (see store.trimMemory).
     let trimTimer: ReturnType<typeof setTimeout> | undefined;
     const onVisibility = () => {
@@ -106,7 +111,7 @@
       clearTimeout(trimTimer);
       document.removeEventListener("visibilitychange", onVisibility);
       mq.removeEventListener("change", on); stopBounds();
-      window.removeEventListener("pointerdown", input, true); window.removeEventListener("keydown", input, true);
+      window.removeEventListener("pointerdown", input, true); window.removeEventListener("keydown", input, true); window.removeEventListener("spark:calendar-changed", calendarChanged); clearTimeout(remindersTimer);
       api.runtime.onMessage?.removeListener(inUse);
     };
   });

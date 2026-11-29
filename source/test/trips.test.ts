@@ -95,6 +95,17 @@ describe("trips", () => {
       ["2026-11-07", ["Car drop-off, Atlântico", "Check out, Casa do Rio Hotel", "Flight TP 207 · LIS → JFK", "Land in JFK"]],
     ]);
   });
+  it("lists each date once when a flight lands the day before it left (across the date line)", () => {
+    const hop = travelAnswer(ai([
+      { kind: "flight", airline: "Northwind Air", number: "NW 30", from: "AKL", to: "RAR", start_local: "2026-11-12T09:30", start_timezone: "Pacific/Auckland", end_local: "2026-11-11T15:00", end_timezone: "Pacific/Rarotonga" },
+      { kind: "hotel", name: "Lagoon Rest", start_local: "2026-11-11", start_timezone: "Pacific/Rarotonga", end_local: "2026-11-14", end_timezone: "Pacific/Rarotonga" },
+      { kind: "restaurant", name: "Dinner by the lagoon", start_local: "2026-11-12T19:00", start_timezone: "Pacific/Rarotonga" },
+    ]), "h")!;
+    const [islands] = buildTrips(hop, Z("2026-11-01T00:00:00Z"), "America/New_York");
+    const keys = timeline(islands).map((d) => d.key);
+    expect(new Set(keys).size).toBe(keys.length);
+    expect(keys).toEqual([...keys].sort());
+  });
   it("knows what matters right now: the flight, then the hotel on arrival, then the meeting", () => {
     const at = (iso: string) => rightNow(trip, Z(iso)).map((c) => `${c.moment}:${c.booking.kind}`);
     expect(at("2026-11-02T22:40:00Z")).toEqual(["flight:flight"]); // 6:40 PM at JFK

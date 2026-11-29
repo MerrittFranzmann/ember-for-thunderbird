@@ -60,3 +60,14 @@ describe("before your meeting: the background notification", () => {
     expect([...off.scheduled.keys()].some((name) => name.startsWith("spark-brief:"))).toBe(false);
   });
 });
+
+describe("meeting reminders after Thunderbird restarts", () => {
+  it("plans again at start when the alarms are gone, even right after a refresh", async () => {
+    const native = fakeNative([meeting(40)], { reminderRefreshedAt: Date.now() - 2 * 60000 });
+    await new ReminderService(native, vi.fn()).start();
+    expect(native.sparkCalendar.calendarView).toHaveBeenCalledOnce();
+    // A background wake-up (the refresh alarm still there) within ten minutes doesn't ask Exchange again.
+    await new ReminderService(native, vi.fn()).start();
+    expect(native.sparkCalendar.calendarView).toHaveBeenCalledOnce();
+  });
+});

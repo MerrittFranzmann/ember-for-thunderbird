@@ -395,16 +395,18 @@ export function timeline(trip: Trip): { day: string; key: string; items: Timelin
     } else items.push({ at: b.start, booking: b, label: title, detail: [b.address, b.confirmation && `#${b.confirmation}`].filter(Boolean).join(" · ") });
   }
   items.sort((a, b) => a.at.at - b.at.at);
-  const days: { day: string; key: string; items: TimelineItem[] }[] = [];
+  const days = new Map<string, { day: string; key: string; items: TimelineItem[] }>();
   for (const item of items) {
     // Each on its own local date (a departure on New York's evening, its landing on Lisbon's morning).
     const clock = item.at.tz || item.at.offset !== undefined ? item.at : trip.tz ? { at: item.at.at, tz: trip.tz } : item.at;
     const key = dayKey(clock);
-    let day = days.at(-1);
-    if (!day || day.key !== key) { day = { key, day: dayText(clock), items: [] }; days.push(day); }
+    let day = days.get(key);
+    if (!day) { day = { key, day: dayText(clock), items: [] }; days.set(key, day); }
     day.items.push(item);
   }
-  return days;
+  // One entry per date (keys are YYYY-MM-DD): crossing the date line westwards lands "before" it took off,
+  // and a second Nov 12 broke the page's keyed list.
+  return [...days.values()].sort((a, b) => a.key.localeCompare(b.key));
 }
 
 /** Flights whose online check-in opens (24 h before) in the future: when. */

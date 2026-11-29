@@ -26,6 +26,10 @@ function mailLinkRequest(head, port) {
   // A link the user opened (a top-level page), not one a web page loads in the background or in a frame.
   const mode = headers["sec-fetch-mode"], dest = headers["sec-fetch-dest"];
   if ((mode && mode !== "navigate") || (dest && dest !== "document")) return { status: 403, page: "refused" };
+  // From another site, only a click counts: a page's own script navigating here (location = …, a self-submitting
+  // form) has no user activation, and could otherwise pull Ember forward with an email over and over.
+  const site = headers["sec-fetch-site"], user = headers["sec-fetch-user"];
+  if (site && site !== "none" && site !== "same-origin" && user !== "?1") return { status: 403, page: "refused" };
   if (method === "HEAD") return { status: 200, page: "open" }; // link previews look; only a real visit opens
   return { status: 200, page: "open", code: match[1] };
 }

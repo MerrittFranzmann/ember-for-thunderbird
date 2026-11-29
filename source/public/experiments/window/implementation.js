@@ -63,6 +63,9 @@ function setMacAppIcon(path) {
 // Ember's window draws under its title bar, as Spark's does: the traffic lights sit over the sidebar and the page
 // leaves this much room at its top (the strip below can drag the window there). Off with this pref false.
 const PREF_UNIFIED = "extensions.spark.unifiedTitlebar";
+/** Whether Ember is locked (the lock Experiment's saved state): Thunderbird's own window, which shows the
+ *  same mail, then never comes forward as a fallback. */
+const windowLocked = () => { try { return !!JSON.parse(Services.prefs.getStringPref("extensions.spark.lock.state", "{}")).locked; } catch { return false; } };
 const TITLEBAR_PX = 28;
 /** The macOS window under the click being handled: a press on Ember's title bar becomes macOS's own window drag
  *  (so dragging to a screen edge tiles the window, as with any app); a double-click does what the user chose in
@@ -155,10 +158,10 @@ class SparkOnly {
         if (spark.openers.size) { for (const open of spark.openers) open(msgHdr); return undefined; }
         // Ember's background isn't running (suspended or still starting): wake it and hand the
         // message over when it listens; Thunderbird's own window shows it only if that fails.
-        spark.queueOpen(msgHdr, () => { spark.showMain(); spark.originalDisplay.call(this, msgHdr, ...rest); });
+        spark.queueOpen(msgHdr, () => { if (windowLocked()) { spark.wakeSpark(20000); return; } spark.showMain(); spark.originalDisplay.call(this, msgHdr, ...rest); });
         return undefined;
       }
-      if (spark.on && !spark.userShown) spark.showMain();
+      if (spark.on && !spark.userShown) { if (windowLocked()) return undefined; spark.showMain(); }
       return spark.originalDisplay.call(this, msgHdr, ...rest);
     };
     this.userShown = false; // the user asked for Thunderbird's window; leave it alone until Ember is shown again
@@ -270,7 +273,7 @@ class SparkOnly {
       if (Date.now() < deadline) { setTimeout(check, 150); return; }
       this.waking = false;
       if (this.reopen.size) for (const fire of this.reopen) fire();
-      else this.showMain();
+      else if (!windowLocked()) this.showMain(); // locked: the mail stays hidden (the Dock tries again)
     };
     setTimeout(check, 150);
   }
@@ -484,6 +487,7 @@ var sparkWindow = class extends ExtensionCommon.ExtensionAPI {
   }
   onShutdown(isAppShutdown) { if (this.spark) this.spark.stop(isAppShutdown); }
   getAPI(context) {
+    const { ExtensionError } = ChromeUtils.importESModule("resource://gre/modules/ExtensionUtils.sys.mjs").ExtensionUtils;
     const mode = this.mode();
     return {
       sparkWindow: {

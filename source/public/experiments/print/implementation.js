@@ -54,11 +54,17 @@ var sparkPrint = class extends ExtensionCommon.ExtensionAPI {
           try {
             const url = PathUtils.toFileURI(file);
             browser.loadURI(Services.io.newURI(url), { triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal() });
-            // Loaded, images included (or given up on after 20 s).
+            // Loaded, images included (or given up on after 20 s: what has arrived prints, a slow image host
+            // doesn't sink the PDF).
             for (let waited = 0; ; waited += 100) {
-              const loaded = browser.browsingContext?.currentWindowGlobal?.documentURI?.spec === url && !browser.webProgress?.isLoadingDocument;
-              if (loaded) break;
-              if (waited > 20000) throw new Error("the conversation didn't finish loading");
+              const shown = browser.browsingContext?.currentWindowGlobal?.documentURI?.spec === url;
+              if (shown && !browser.webProgress?.isLoadingDocument) break;
+              if (waited > 20000) {
+                if (!shown) throw new Error("the conversation didn't finish loading");
+                browser.stop();
+                await pause(300);
+                break;
+              }
               await pause(100);
             }
             browser.browsingContext.allowJavascript = false;

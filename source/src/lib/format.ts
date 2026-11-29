@@ -37,6 +37,43 @@ export function splitAddrs(s: string | undefined | null): Addr[] {
   return out.map(parseAddr).filter((x) => x.email);
 }
 
+/**
+ * Addresses typed or pasted into a recipient field, as people copy them: Outlook's `Smith, John <j@x>;
+ * Doe, Jane <d@x>` (the unquoted comma is part of the name), one per line or tab, `a@x b@y`, a group
+ * (`Team: a@x, b@y;`). Each address once, whatever its case.
+ */
+export function splitAddressList(s: string | undefined | null): Addr[] {
+  const text = String(s || "").replace(/^\s*[^:<>"@,;]+:\s*(?=\S+@)/, "").replace(/[;\r\n\t]+/g, ",");
+  const raw: string[] = [];
+  let cur = "", q = false, a = false;
+  for (const ch of text) {
+    if (ch === '"') q = !q;
+    if (!q && ch === "<") a = true;
+    if (!q && ch === ">") a = false;
+    if (ch === "," && !q && !a) { raw.push(cur); cur = ""; } else cur += ch;
+  }
+  raw.push(cur);
+  // A piece without an address is the first half of a "Last, First" name: joined to what follows.
+  const merged: string[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    let piece = raw[i].trim();
+    if (!piece) continue;
+    while (!piece.includes("@") && i + 1 < raw.length && raw[i + 1].trim()) piece = `${piece}, ${raw[++i].trim()}`;
+    merged.push(piece);
+  }
+  const pieces = merged.flatMap((piece) => (!/[<"]/.test(piece) && (piece.match(/@/g) || []).length > 1 ? piece.split(/\s+/) : [piece]));
+  const seen = new Set<string>();
+  const out: Addr[] = [];
+  for (const piece of pieces) {
+    const addr = parseAddr(piece);
+    const key = addr.email.toLowerCase();
+    if (!addr.email.includes("@") || seen.has(key)) continue;
+    seen.add(key);
+    out.push(addr);
+  }
+  return out;
+}
+
 export function emailOf(s: string | undefined | null): string {
   return parseAddr(s).email.toLowerCase();
 }

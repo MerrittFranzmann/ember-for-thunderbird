@@ -78,8 +78,28 @@ export class SpamService {
   async answered(items: { message: MessageHeader; spam: number | null }[], now = Date.now()): Promise<number> {
     const candidates = items.filter((i) => i.spam !== null && i.spam >= 0.9 && inInbox(i.message));
     if (!candidates.length) return 0;
-    const [feedback, me, written] = await Promise.all([this.feedback(), this.me(), this.written()]);
-    const sure = candidates.filter((i) => spamVerdict(i.spam, i.message, { me, written, feedback, now }) === "move").map((i) => i.message);
-    return sure.length ? this.move(sure, "ai") : 0;
+    const [feedback, me, written, ruled] = await Promise.all([this.feedback(), this.me(), this.written(), this.ruledSenders()]);
+    // A sender you placed in a group yourself ("Always put this sender in…") is never moved by a guess.
+    const sure = candidates.filter((i) => !ruled.has(emailOf(i.message.author).toLowerCase()) && spamVerdict(i.spam, i.message, { me, written, feedback, now }) === "move").map((i) => i.message);
+    // As the email is now: the answers may be from a long run's start (saved copies carry stand-in ids, and it
+    // may have been pinned, moved or deleted since).
+    const fresh = (await Promise.all(sure.map((m) => this.current(m)))).filter((m): m is MessageHeader => !!m && inInbox(m) && !m.flagged);
+    return fresh.length ? this.move(fresh, "ai") : 0;
+  }
+
+  /** An email as Thunderbird has it now (by its id, else its Message-ID in the same account's Inbox), or null. */
+  private async current(m: MessageHeader): Promise<MessageHeader | null> {
+    try {
+      if (m.id >= 0) { const live = await this.native.messages.get(m.id); if (live && live.headerMessageId === m.headerMessageId) return live; }
+      if (!m.headerMessageId) return null;
+      const found = await this.native.messages.query({ headerMessageId: m.headerMessageId, accountId: m.folder?.accountId });
+      return (found?.messages || []).find((x: MessageHeader) => inInbox(x)) || null;
+    } catch { return null; }
+  }
+
+  /** Every sender with a rule of yours (Work/Personal inboxes' sender rules). */
+  private async ruledSenders(): Promise<Set<string>> {
+    const { senderGroups } = await Promise.resolve(this.native.storage.local.get({ senderGroups: {} })).catch(() => ({ senderGroups: {} }));
+    return new Set(Object.values((senderGroups || {}) as Record<string, Record<string, string>>).flatMap((rules) => Object.keys(rules || {}).map((email) => email.toLowerCase())));
   }
 }

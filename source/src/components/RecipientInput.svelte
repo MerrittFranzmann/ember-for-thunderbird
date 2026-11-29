@@ -1,6 +1,6 @@
 <script lang="ts">
   import { suggest, type Suggestion } from "../lib/contacts";
-  import { displayName, splitAddrs, avatarColor, initials, type Addr } from "../lib/format";
+  import { displayName, splitAddressList, avatarColor, initials, type Addr } from "../lib/format";
 
   let { label, value = $bindable([]), autofocus = false, id }: { label: string; value: Addr[]; autofocus?: boolean; id: string } = $props();
 
@@ -31,18 +31,19 @@
     await new Promise((resolve) => setTimeout(resolve, 80));
     if (my !== seq) return;
     const res = await suggest(q, new Set(value.map((a) => a.email.toLowerCase())));
-    if (my !== seq) return;
+    // Picked or added meanwhile (the field emptied): don't bring the list back under an empty field.
+    if (my !== seq || text.trim() !== q) return;
     sugg = res;
     active = 0;
     open = res.length > 0;
   }
 
   function addFromText() {
-    const parsed = splitAddrs(text.replace(/;/g, ","));
-    const good = parsed.filter((a) => a.email.includes("@"));
+    const good = splitAddressList(text);
     if (good.length) {
       value = [...value, ...good.filter((g) => !value.some((v) => v.email.toLowerCase() === g.email.toLowerCase()))];
       text = "";
+      seq++;
       open = false;
       return true;
     }
@@ -50,8 +51,9 @@
   }
 
   function pick(s: Suggestion) {
-    value = [...value, { name: s.name, email: s.email }];
+    if (!value.some((v) => v.email.toLowerCase() === s.email.toLowerCase())) value = [...value, { name: s.name, email: s.email }];
     text = "";
+    seq++;
     sugg = [];
     open = false;
     input?.focus();
@@ -90,15 +92,16 @@
   }
 
   function onBlur() {
-    setTimeout(() => {
-      if (text.trim()) addFromText();
-      open = false;
-    }, 120);
+    // At once: a click on Send right after typing an address reads the recipients before a delayed add.
+    // (Clicking a suggestion doesn't blur the field: its mousedown is cancelled.)
+    if (text.trim()) addFromText();
+    seq++;
+    setTimeout(() => { open = false; }, 120);
   }
 
   function onPaste(e: ClipboardEvent) {
     const t = e.clipboardData?.getData("text") || "";
-    if (t.includes("@") && /[,;\n]/.test(t)) {
+    if (t.includes("@") && (/[,;\n\t]/.test(t) || (t.match(/@/g) || []).length > 1)) {
       e.preventDefault();
       text = t.replace(/\n/g, ",");
       addFromText();

@@ -87,14 +87,15 @@ describe("spam you teach Ember", () => {
 });
 
 describe("the background's spam moves", () => {
-  function native(feedback: any, folders: Record<string, string | null> = { acc1: "junk1" }) {
+  function native(feedback: any, folders: Record<string, string | null> = { acc1: "junk1" }, live: Record<number, any> = {}) {
     const store: any = { spamFeedback: feedback };
     return {
       store,
       storage: { local: { get: vi.fn(async (d: any) => ({ ...d, ...store })), set: vi.fn(async (v: any) => Object.assign(store, v)) } },
       accounts: { list: vi.fn(async () => [{ identities: [{ email: "me@x.org" }] }]) },
       folders: { query: vi.fn(async ({ accountId }: any) => (folders[accountId] ? [{ id: folders[accountId] }] : [])) },
-      messages: { move: vi.fn(async () => {}) },
+      // Thunderbird's copy now: by default as it was handed over (mail() below), else as `live` says.
+      messages: { move: vi.fn(async () => {}), get: vi.fn(async (id: number) => (id in live ? live[id] : { ...mail({ id, date: new Date() }) })), query: vi.fn(async () => ({ messages: [] })) },
     };
   }
   const headers = (list: any[] = []) => ({ headers: async () => list });
@@ -129,6 +130,19 @@ describe("the background's spam moves", () => {
     expect(moved).toBe(1);
     expect(n.messages.move).toHaveBeenCalledWith([1], "junk1");
     expect(n.store.spamMoved.reason).toBe("ai");
+  });
+  it("checks each email as it is now, and leaves senders with your own rule alone", async () => {
+    const n = native(null, { acc1: "junk1" }, { 1: { ...mail({ id: 1, date: new Date() }), flagged: true }, 2: null });
+    n.store.senderGroups = { work: { "ruled@prizes.example": "tools" } };
+    const service = new SpamService(n, headers());
+    const moved = await service.answered([
+      { message: mail({ id: 1, date: new Date() }), spam: 0.95 }, // pinned since
+      { message: mail({ id: 2, date: new Date() }), spam: 0.95 }, // gone since
+      { message: mail({ id: 3, author: "Ruled <ruled@prizes.example>", date: new Date() }), spam: 0.99 },
+      { message: mail({ id: 4, date: new Date() }), spam: 0.99 },
+    ] as any);
+    expect(moved).toBe(1);
+    expect(n.messages.move).toHaveBeenCalledWith([4], "junk1");
   });
 });
 

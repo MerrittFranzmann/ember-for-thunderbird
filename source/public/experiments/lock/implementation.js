@@ -26,6 +26,8 @@ function lockShouldLock(config, trigger, trusted) {
     default: return false;
   }
 }
+// Its own timers (the shared Experiment scope only had them through the window Experiment's declaration).
+const LOCK_TIMER = () => ChromeUtils.importESModule("resource://gre/modules/Timer.sys.mjs"); // lazily: unit tests load this file without ChromeUtils
 const LOCK_TRUST_WINDOW = 3 * 60000;
 /** Whether a trusted network takes the lock off: one from sleep or start-up, put on in the last few minutes. */
 function lockUnlocksWhenTrusted(state, now) {
@@ -108,13 +110,13 @@ class SparkLockWatch {
         await proc.wait();
         if (lockScreenLocked(out)) this.trigger("screen");
       } catch { /* no ioreg: the idle lock still works */ }
-      if (this.screenTimer) this.screenTimer = setTimeout(check, LOCK_SCREEN_POLL);
+      if (this.screenTimer) this.screenTimer = LOCK_TIMER().setTimeout(check, LOCK_SCREEN_POLL);
     };
-    this.screenTimer = setTimeout(check, 0);
+    this.screenTimer = LOCK_TIMER().setTimeout(check, 0);
   }
 
   stopScreenPoll() {
-    if (this.screenTimer) clearTimeout(this.screenTimer);
+    if (this.screenTimer) LOCK_TIMER().clearTimeout(this.screenTimer);
     this.screenTimer = null;
   }
 
