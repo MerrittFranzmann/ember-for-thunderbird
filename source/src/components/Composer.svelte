@@ -5,7 +5,7 @@
   import { api, env } from "../lib/api";
   import { untrack } from "svelte";
   import { store } from "../lib/store.svelte";
-  import { fileSize } from "../lib/format";
+  import { escapeHtml, fileSize } from "../lib/format";
   import RecipientInput from "./RecipientInput.svelte";
   import Icon from "./Icon.svelte";
   import HtmlFrame from "./HtmlFrame.svelte";
@@ -364,11 +364,14 @@
       sel?.removeAllRanges();
       sel?.addRange(savedRange);
     }
-    const url = linkUrl.trim();
+    // As people paste or type them: a pasted address after the prefilled "https://", a bare site, an email address.
+    let url = linkUrl.trim().replace(/^https?:\/\/(?=(?:https?|mailto):)/i, "");
     if (!url || url === "https://") return;
-    if (!/^(https?:|mailto:)/i.test(url)) return;
+    if (/^[^\s@/:]+@[^\s@/]+\.[^\s@/]+$/.test(url)) url = `mailto:${url}`;
+    else if (/^(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:[/?#]\S*)?$/i.test(url)) url = `https://${url}`;
+    if (!/^(https?:|mailto:)/i.test(url)) { store.toast({ text: "Links need an address starting with https:// or an email address.", kind: "info" }); return; }
     if (savedRange && savedRange.collapsed) {
-      document.execCommand("insertHTML", false, `<a href="${url.replace(/"/g, "&quot;")}">${url.replace(/</g, "&lt;")}</a>`);
+      document.execCommand("insertHTML", false, `<a href="${escapeHtml(url)}">${escapeHtml(url)}</a>`);
     } else document.execCommand("createLink", false, url);
   }
 

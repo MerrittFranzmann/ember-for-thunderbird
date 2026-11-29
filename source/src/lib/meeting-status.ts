@@ -73,7 +73,8 @@ export function agendaItems(events: CalendarEvent[], now: number): CalendarEvent
   return events.filter((event) => {
     if (event.cancelled || event.response === "decline" || ms(event.end) <= now) return false;
     // The same meeting on two accounts' calendars (invited at both addresses) shows once.
-    const key = `${event.uid || event.subject}|${event.start}`;
+    // (By instant: Exchange writes "…:00Z", Thunderbird's calendars "…:00.000Z".)
+    const key = `${event.uid || event.subject}|${Date.parse(event.start) || event.start}`;
     if (seen.has(key)) return false;
     seen.add(key);
     return true;

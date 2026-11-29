@@ -505,7 +505,9 @@ function repeatOfRule(rule) {
   const p = Object.fromEntries(text.split(";").map((part) => part.split("=")));
   const interval = Number(p.INTERVAL || 1);
   const days = (p.BYDAY || "").split(",").filter(Boolean);
-  if (p.BYSETPOS || p.BYWEEKNO || p.BYYEARDAY || p.BYHOUR || p.BYMINUTE || days.some((d) => /\d/.test(d))) return "custom";
+  // A series that ends (COUNT, UNTIL) is kept as it is: the editor's repeats never end, and rewriting it made an
+  // endless series (and invited everyone to it).
+  if (p.COUNT || p.UNTIL || p.BYSETPOS || p.BYWEEKNO || p.BYYEARDAY || p.BYHOUR || p.BYMINUTE || days.some((d) => /\d/.test(d))) return "custom";
   if (p.FREQ === "DAILY") return interval === 1 && !days.length ? "daily" : "custom";
   if (p.FREQ === "WEEKLY") {
     if (interval === 1 && days.join(",") === "MO,TU,WE,TH,FR") return "weekdays";
@@ -521,6 +523,7 @@ function repeatOfEws(xml) {
   const found = /<t:Recurrence>([\s\S]*?)<\/t:Recurrence>/.exec(xml || "");
   if (!found) return "";
   const r = found[1];
+  if (/<t:(?:EndDateRecurrence|NumberedRecurrence)>/.test(r)) return "custom"; // it ends: kept as it is
   const interval = Number((/<t:Interval>(\d+)<\/t:Interval>/.exec(r) || [])[1] || 1);
   if (/<t:DailyRecurrence>/.test(r)) return interval === 1 ? "daily" : "custom";
   const weekly = /<t:WeeklyRecurrence>[\s\S]*?<t:DaysOfWeek>([^<]*)<\/t:DaysOfWeek>/.exec(r);
@@ -547,7 +550,9 @@ function icalRule(recurrence) {
 const ICAL_BUSY = { FREE: "Free", TENTATIVE: "Tentative", BUSY: "Busy", OOF: "OOF", WORKINGELSEWHERE: "WorkingElsewhere" };
 /** Show-as from an event's TRANSP and Outlook's busy status (X-MICROSOFT-CDO-BUSYSTATUS, which Outlook and Google keep). */
 function icalFreeBusy(transp, busyStatus) {
-  return ICAL_BUSY[String(busyStatus || "").toUpperCase()] || (String(transp || "").toUpperCase() === "TRANSPARENT" ? "Free" : "Busy");
+  // Free in the calendar itself (Google's "Free") wins over Outlook's busy status carried along from the invitation.
+  if (String(transp || "").toUpperCase() === "TRANSPARENT") return "Free";
+  return ICAL_BUSY[String(busyStatus || "").toUpperCase()] || "Busy";
 }
 /** TRANSP and Outlook's busy status for a show-as choice. */
 function icalShowAs(freeBusy) {
@@ -918,6 +923,13 @@ var sparkCalendar = class extends ExtensionCommon.ExtensionAPI {
       return tbInstant(at.getTime(), cal.dtz.defaultTimezone);
     }
     /** Write the editor's fields (only those given) onto a Thunderbird event. */
+    /** Thunderbird mails invitations, updates and cancellations itself only for an item marked so (its own dialog
+     *  does that), and only where the server doesn't schedule (Google sends its own). */
+    function tbMarkSend(item, c, send) {
+      let scheduling = false;
+      try { scheduling = !!cal.itip?.isSchedulingCalendar?.(c); } catch { /* treat as not scheduling */ }
+      if (!scheduling && item.getAttendees().length) item.setProperty("X-MOZ-SEND-INVITATIONS", send ? "TRUE" : "FALSE");
+    }
     function tbApply(item, event, c, isNew) {
       const { CalAttendee, CalAlarm, CalRecurrenceInfo } = tbModules();
       if ("subject" in event) item.title = event.subject || "New event";
@@ -1210,6 +1222,7 @@ var sparkCalendar = class extends ExtensionCommon.ExtensionAPI {
             item.calendar = c.superCalendar || c;
             tbApply(item, { reminder: -1, ...(event || {}) }, c, true);
             const invited = item.getAttendees().length > 0;
+            tbMarkSend(item, c, invited);
             const transaction = new CalAddTransaction(item, c, null, tbResponseMode(invited));
             await transaction.doTransaction();
             return { id: item.id, changeKey: "", invited };
@@ -1228,6 +1241,7 @@ var sparkCalendar = class extends ExtensionCommon.ExtensionAPI {
             const before = options.series ? parent : item;
             const after = before.clone();
             tbApply(after, event || {}, c, false);
+            tbMarkSend(after, c, !!options.send);
             const { CalModifyTransaction } = tbModules();
             await new CalModifyTransaction(after, c, before, tbResponseMode(!!options.send)).doTransaction();
             return { updated: true };
@@ -1246,10 +1260,13 @@ var sparkCalendar = class extends ExtensionCommon.ExtensionAPI {
             const { CalDeleteTransaction, CalModifyTransaction } = tbModules();
             const mode = tbResponseMode(!!options.cancel);
             if (item === parent || options.series) {
-              await new CalDeleteTransaction(parent, c, null, mode).doTransaction();
+              const gone = parent.clone();
+              tbMarkSend(gone, c, !!options.cancel);
+              await new CalDeleteTransaction(gone, c, null, mode).doTransaction();
             } else {
               // One occurrence: the series without it (Thunderbird tells the invitees that one is cancelled).
               const after = parent.clone();
+              tbMarkSend(after, c, !!options.cancel);
               after.recurrenceInfo.removeOccurrenceAt(item.recurrenceId);
               await new CalModifyTransaction(after, c, parent, mode).doTransaction();
             }

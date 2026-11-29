@@ -176,12 +176,13 @@ await compose(%s, '', '<p>Outbox later reply.</p>', false);
 document.querySelector('.sheet .later-btn').click();
 const menu = await wait(() => document.querySelector('.later-menu'), 'send later menu');
 const choices = [...menu.querySelectorAll('button[role=menuitem]')].map((b) => b.textContent.trim());
-[...menu.querySelectorAll('button')].find((b) => b.textContent.includes('Tomorrow morning')).click();
+// (Tomorrow afternoon is offered at any hour; "Tomorrow morning" isn't in the small hours, when it's "This morning".)
+[...menu.querySelectorAll('button')].find((b) => b.textContent.includes('Tomorrow afternoon')).click();
 await wait(() => !document.querySelector('.sheet'), 'scheduled');
 document.querySelector('.reader .bar .close')?.click(); await toInbox();
 const queued = await wait(() => strip()[0], 'outbox strip');
 return { choices, queued };""" % identity)
-    assert r['queued']['meta'].startswith('To ') and 'Sends tomorrow at 8:00' in r['queued']['meta'] and r['queued']['buttons'] == ['Edit', 'Send now'], r
+    assert r['queued']['meta'].startswith('To ') and 'Sends tomorrow at 1:00' in r['queued']['meta'] and r['queued']['buttons'] == ['Edit', 'Send now'], r
     results['send_later'] = r
     nothing_sent(3)
     m.execute('window.__sparkSendFixture.windows=[];return true;')

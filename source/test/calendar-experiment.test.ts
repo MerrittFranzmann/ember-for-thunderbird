@@ -338,10 +338,13 @@ describe("Thunderbird's own calendars (Google and other CalDAV)", () => {
 describe("reading a series' repeat for the editor", () => {
   const { repeatOfRule, repeatOfEws } = module.exports;
   it("maps RRULEs to the editor's choices and anything else to custom", () => {
-    expect(repeatOfRule("RRULE:FREQ=DAILY;COUNT=30")).toBe("daily");
+    expect(repeatOfRule("RRULE:FREQ=DAILY")).toBe("daily");
+    // A series that ends is kept as it is (the editor's repeats never end).
+    expect(repeatOfRule("RRULE:FREQ=DAILY;COUNT=30")).toBe("custom");
     expect(repeatOfRule("FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR")).toBe("weekdays");
     expect(repeatOfRule("FREQ=WEEKLY;BYDAY=TH")).toBe("weekly");
-    expect(repeatOfRule("FREQ=WEEKLY;INTERVAL=2;BYDAY=TH;UNTIL=20270101T000000Z")).toBe("biweekly");
+    expect(repeatOfRule("FREQ=WEEKLY;INTERVAL=2;BYDAY=TH")).toBe("biweekly");
+    expect(repeatOfRule("FREQ=WEEKLY;INTERVAL=2;BYDAY=TH;UNTIL=20270101T000000Z")).toBe("custom");
     expect(repeatOfRule("FREQ=MONTHLY;BYMONTHDAY=12")).toBe("monthly");
     expect(repeatOfRule("FREQ=YEARLY;BYMONTH=3;BYMONTHDAY=4")).toBe("yearly");
     expect(repeatOfRule("FREQ=MONTHLY;BYDAY=2TU")).toBe("custom");

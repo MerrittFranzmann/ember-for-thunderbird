@@ -55,6 +55,8 @@ describe("meeting status", () => {
       event({ id: "done", start: "2026-10-28T13:00:00Z", end: "2026-10-28T14:00:00Z" }),
       event({ id: "now", uid: "N", start: "2026-10-28T15:30:00Z", end: "2026-10-28T16:30:00Z" }),
       event({ id: "twice", uid: "N", accountId: "account2", start: "2026-10-28T15:30:00Z", end: "2026-10-28T16:30:00Z" }),
+      // The same meeting from a Thunderbird calendar (Google), its time written with milliseconds.
+      event({ id: "google", uid: "N", accountId: "tb:google", start: "2026-10-28T15:30:00.000Z", end: "2026-10-28T16:30:00.000Z" }),
       event({ id: "allday", uid: "A", allDay: true, start: "2026-10-28T04:00:00Z", end: "2026-10-29T04:00:00Z" }),
       event({ id: "gone", cancelled: true, start: "2026-10-28T19:00:00Z", end: "2026-10-28T20:00:00Z" }),
     ], now);

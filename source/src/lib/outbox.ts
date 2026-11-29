@@ -70,9 +70,13 @@ export function sendLaterChoices(nowMs = Date.now()): SendLaterChoice[] {
   // Three hours on, at the next quarter hour, while that's still the working day.
   const later = new Date(nowMs + 3 * 3600000);
   later.setMinutes(Math.ceil(later.getMinutes() / 15) * 15, 0, 0);
-  if (sameDay(later, now) && later.getHours() < 17) choices.push({ label: "Later today", at: later });
+  // (Not before 8 AM: at 12:30 at night "later today" isn't 3:30 AM.)
+  if (sameDay(later, now) && later.getHours() >= 8 && later.getHours() < 17) choices.push({ label: "Later today", at: later });
+  // In the small hours the coming morning is today's, not tomorrow's.
+  const early = now.getHours() < 6;
+  if (early) choices.push({ label: "This morning", at: at(now, 0, 8) });
   if (now.getHours() < 17) choices.push({ label: "This evening", at: at(now, 0, 18) });
-  choices.push({ label: "Tomorrow morning", at: at(now, 1, 8) });
+  if (!early) choices.push({ label: "Tomorrow morning", at: at(now, 1, 8) });
   choices.push({ label: "Tomorrow afternoon", at: at(now, 1, 13) });
   // Monday 8 AM (next week's), unless that's tomorrow.
   const toMonday = ((8 - now.getDay()) % 7) || 7;

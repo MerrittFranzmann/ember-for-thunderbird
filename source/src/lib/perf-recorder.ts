@@ -161,7 +161,9 @@ export class PerfRecorder {
 
   /** The report: environment, the slowest moments with what overlapped them, and the raw timeline. */
   report(environment: Record<string, unknown>, background: PerfEntry[] = []): Record<string, unknown> {
-    const entries = [...this.recent(), ...background.map((entry) => ({ ...entry, source: "background" }))].sort((a, b) => a.t - b.t);
+    // Error texts are toasts and log lines: what they quote (a subject, a file name, an address) is left out.
+    const clean = (e: PerfEntry) => (typeof (e as any).text === "string" ? { ...e, text: redactText((e as any).text) } : e);
+    const entries = [...this.recent(), ...background.map((entry) => ({ ...entry, source: "background" }))].map(clean).sort((a, b) => a.t - b.t);
     const slow = entries.filter((e) => (e.kind === "input" || e.kind === "frame" || e.kind === "stall") && (e.ms || 0) >= 50).sort((a, b) => (b.ms || 0) - (a.ms || 0)).slice(0, 20);
     const worst = slow.map((moment) => ({
       moment,
@@ -169,6 +171,14 @@ export class PerfRecorder {
     }));
     return { format: "spark-performance-report/1", createdAt: new Date().toISOString(), windowMinutes: WINDOW_MS / 60000, environment, worst, entries };
   }
+}
+
+/** A log line without the user's data: quoted text, email addresses and file names replaced. */
+export function redactText(text: string): string {
+  return String(text)
+    .replace(/[“"][^”"]*[”"]/g, "“…”")
+    .replace(/[^\s<>"“”():,]+@[^\s<>"“”():,]+/g, "<address>")
+    .replace(/[^\s<>"“”/\\:,]+\.(?:pdf|docx?|xlsx?|pptx?|zip|png|jpe?g|gif|heic|txt|csv|ics|eml|key|pages|numbers|mov|mp4|mp3|wav)\b/gi, "<file>");
 }
 
 export const perf = new PerfRecorder();

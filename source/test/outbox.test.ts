@@ -36,6 +36,11 @@ describe("send later times", () => {
     const choices = sendLaterChoices(local(2026, 11, 1, 20)); // Sunday evening
     expect(choices.map((c) => c.label)).toEqual(["Tomorrow morning", "Tomorrow afternoon"]);
   });
+  it("offers this morning, not 3:30 AM or tomorrow, in the small hours", () => {
+    const choices = sendLaterChoices(local(2026, 10, 27, 0, 30)); // Tuesday, 12:30 at night
+    expect(choices.map((c) => c.label)).toEqual(["This morning", "This evening", "Tomorrow afternoon", "Monday morning"]);
+    expect(choices[0].at).toBe(local(2026, 10, 27, 8));
+  });
   it("describes when an email goes", () => {
     const now = local(2026, 10, 28, 10);
     expect(sendTimeText(local(2026, 10, 28, 18), now)).toMatch(/^Today, 6:00/);

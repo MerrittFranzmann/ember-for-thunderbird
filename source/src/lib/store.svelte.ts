@@ -24,7 +24,7 @@ import { libraryLinks, type LinkGrouping, type LinkService, type ReceivedLink } 
 import { ignoredSenders, isBulk, openableUnsubscribe, parseUnsubscribe, writtenTo, type SenderSummary, type Unsubscribe } from "./ignored-senders";
 import { matchesSearchHeader, searchTerms, type SearchFilters } from "./mail-search";
 import { keepMessage, messageKey, type CacheStatus } from "./local-mail-cache";
-import { perf } from "./perf-recorder";
+import { perf, redactText } from "./perf-recorder";
 import { errorLog } from "./error-log";
 import { INBOX_DEFAULTS, INBOX_LABEL, groupDef, groupsOf, inboxOf, ruleGroup, workDomains, type InboxSettings } from "./inboxes";
 import { groupTimeBuckets } from "./time-buckets";
@@ -316,7 +316,7 @@ export class Store {
       cache: { phase: this.cacheStatus.phase, saved: this.cacheStatus.saved, failed: this.cacheStatus.failed, failures: this.cacheStatus.failures },
       settings: { loadRemoteImages: this.settings.loadRemoteImages, groupConversations: this.settings.groupConversations, autoMarkRead: this.settings.autoMarkRead, theme: this.settings.theme },
       accounts: this.accounts.map((node) => node.account.type),
-      errors: (await errorLog.read()).slice(0, 20),
+      errors: (await errorLog.read()).slice(0, 20).map((e: any) => (typeof e?.text === "string" ? { ...e, text: redactText(e.text) } : e)),
     }, background);
     try {
       const { perfReports = [] } = await api.storage.local.get("perfReports");

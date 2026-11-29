@@ -20,3 +20,12 @@ describe("performance recorder", () => {
     expect((perf.report({}) as any).entries).toHaveLength(0);
   });
 });
+
+import { redactText } from "../src/lib/perf-recorder";
+describe("report privacy", () => {
+  it("leaves out subjects, addresses and file names from error texts", () => {
+    expect(redactText("toast: Couldn't answer “Board pay review”: timeout")).toBe("toast: Couldn't answer “…”: timeout");
+    expect(redactText("calendar: dana@fabrikam.example: Exchange answered HTTP 500.")).toBe("calendar: <address>: Exchange answered HTTP 500.");
+    expect(redactText("toast: Couldn't open contract.pdf: gone")).toBe("toast: Couldn't open <file>: gone");
+  });
+});
