@@ -126,7 +126,7 @@ const TOOLS = [
   {
     name: "calendar_events",
     title: "Calendar events",
-    description: "The user's calendar (their Exchange and Thunderbird calendars, such as Google's, in Ember) for some days: each event's title, start and end (ISO, UTC), all-day, location, calendar, the user's answer (accepted, maybe, not answered, organizer) and how it shows (Busy, Free, Tentative…).",
+    description: "The user's calendar (their Exchange and Thunderbird calendars, such as Google's, in Ember) for some days: each event's title, start and end (ISO, UTC), all-day (with first_day and last_day, the user's local dates, last day included: use those for all-day events), location, calendar, the user's answer (accepted, maybe, not answered, organizer) and how it shows (Busy, Free, Tentative…).",
     inputSchema: {
       type: "object",
       properties: {

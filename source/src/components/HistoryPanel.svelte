@@ -3,6 +3,8 @@
   import { prepareHtml, textToHtml } from "../lib/body";
   import { displayName, fullDate } from "../lib/format";
   import { store } from "../lib/store.svelte";
+  import { composer } from "../lib/compose.svelte";
+  import { calendar } from "../lib/calendar.svelte";
   import type { QuotedHistoryRequest } from "../lib/quoted-history";
   import HtmlFrame from "./HtmlFrame.svelte";
   import { perf } from "../lib/perf-recorder";
@@ -15,7 +17,8 @@
   $effect(() => { history; allowRemote = false; tick().then(() => closeButton?.focus()); });
 </script>
 
-<svelte:window onkeydown={(e) => { if (e.key === "Escape") { e.stopPropagation(); onClose(); } }} />
+<!-- Escape meant for the composer or the event editor over it (or already handled) isn't this panel's. -->
+<svelte:window onkeydown={(e) => { if (e.key === "Escape" && !e.defaultPrevented && !composer.open && !calendar.editor) { e.stopPropagation(); onClose(); } }} />
 
 <aside class="history-panel" aria-label="Quoted history">
   <header><div><h2>Quoted history</h2><p>{displayName(history.message.author)} · {fullDate(history.message.date)}</p></div><button class="icon-btn" aria-label="Close quoted history" bind:this={closeButton} onclick={onClose}><Icon name="x" /></button></header>

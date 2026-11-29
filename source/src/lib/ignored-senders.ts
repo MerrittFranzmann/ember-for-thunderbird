@@ -83,7 +83,9 @@ export function parseUnsubscribe(listUnsubscribe: string | undefined, listUnsubs
     else if (/^mailto:/i.test(value) && !out.mailto) {
       const [to, query = ""] = value.slice(7).split("?");
       const params = new URLSearchParams(query);
-      const address = decodeURIComponent(to);
+      // A sloppy header ("unsub%zz@…") is skipped, not the whole page broken.
+      let address = "";
+      try { address = decodeURIComponent(to); } catch { continue; }
       if (/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(address)) out.mailto = { to: address, subject: params.get("subject") || "Unsubscribe", body: params.get("body") || "Please unsubscribe me." };
     }
   }
@@ -96,4 +98,17 @@ export function isBulk(headers: Record<string, string[] | string | undefined> | 
   const has = (name: string) => { const v = headers?.[name]; return Array.isArray(v) ? v.length > 0 : !!v; };
   const precedence = String((headers?.precedence as any)?.[0] ?? headers?.precedence ?? "").toLowerCase();
   return has("list-unsubscribe") || has("list-id") || /bulk|list/.test(precedence) || category === "newsletter" || category === "notification";
+}
+
+/** Whether an unsubscribe page may be opened in the browser: a public https address, never this Mac or its
+ *  network (a list's link to 192.168.1.1 or localhost would reach the user's router or this computer). */
+export function openableUnsubscribe(url: string | undefined): boolean {
+  let parsed: URL;
+  try { parsed = new URL(String(url || "")); } catch { return false; }
+  if (parsed.protocol !== "https:") return false;
+  const h = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  if (/(?:^|\.)(?:localhost|local|lan|internal|home|localdomain)$/.test(h) || (!h.includes(".") && !h.includes(":"))) return false;
+  const v4 = /^(\d+)\.(\d+)\.\d+\.\d+$/.exec(h);
+  if (v4) { const [a, b] = [Number(v4[1]), Number(v4[2])]; if (a === 10 || a === 127 || a === 0 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254) || (a === 100 && b >= 64 && b <= 127)) return false; }
+  return !(h === "::1" || /^f[cd]/.test(h) || /^fe80:/.test(h) || /^::ffff:/.test(h));
 }

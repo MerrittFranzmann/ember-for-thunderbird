@@ -1,7 +1,8 @@
 import { htmlToText, type Bodies } from "./body";
 
 /** Only email history markers, never an arbitrary editorial blockquote. */
-export const HISTORY_SELECTOR = '.gmail_quote, .yahoo_quoted, blockquote[type="cite"], .moz-cite-prefix, #divRplyFwdMsg';
+// (#OLK_SRC_BODY_SECTION: Outlook for Mac's quoted email; #mail-editor-reference-message-container: the new Outlook's.)
+export const HISTORY_SELECTOR = '.gmail_quote, .yahoo_quoted, blockquote[type="cite"], .moz-cite-prefix, #divRplyFwdMsg, #OLK_SRC_BODY_SECTION, #mail-editor-reference-message-container';
 
 export function splitHtmlHistory(html: string): { current: string; history: string } {
   const doc = new DOMParser().parseFromString(html, "text/html");

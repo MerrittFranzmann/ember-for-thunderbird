@@ -46,9 +46,13 @@ class Scanner {
     }, 1000);
   }
 
+  /** Until when VirusTotal's daily quota is used up (a 429 again after waiting out the minute's limit): checks
+   *  answer at once meanwhile instead of each waiting a minute in line. */
+  private quotaUntil = 0;
   /** One VirusTotal request at a time, at most 4 a minute ("waiting" while held back), retried once on 429. */
   private request(part: string, ask: () => Promise<any>): Promise<any> {
     const run = this.line.then(async () => {
+      if (Date.now() < this.quotaUntil) return { status: 429, error: "VirusTotal's daily limit for your key is used up. Checks start again later." };
       for (let attempt = 0; ; attempt++) {
         for (let wait = this.limit.wait(); wait > 0; wait = this.limit.wait()) {
           if (this.byPart[part]?.status === "checking") this.byPart[part] = { ...this.byPart[part], status: "waiting" };
@@ -57,7 +61,12 @@ class Scanner {
         if (this.byPart[part]?.status === "waiting") this.byPart[part] = { ...this.byPart[part], status: "checking" };
         this.limit.take();
         const reply = await ask();
-        if (reply.status !== 429 || attempt) return reply;
+        if (reply.status === 429 && attempt) {
+          // Still refused after the minute: the daily quota. Held for an hour (VirusTotal resets it daily).
+          this.quotaUntil = Date.now() + 3600000;
+          return { ...reply, error: "VirusTotal's daily limit for your key is used up. Checks start again later." };
+        }
+        if (reply.status !== 429) return reply;
         this.limit.full();
       }
     });

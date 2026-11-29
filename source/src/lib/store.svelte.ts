@@ -21,7 +21,7 @@ import type { AiSortStatus } from "./ai-sorter";
 import { attachmentCutoff, collectAttachments, excludedAttachmentFolders, isReceivedAttachmentMessage, isFileAttachment, normalizeDomain, senderDomain, type ReceivedAttachment } from "./attachments";
 import type { FileKind, FileGrouping } from "./attachment-library";
 import { libraryLinks, type LinkGrouping, type LinkService, type ReceivedLink } from "./link-library";
-import { ignoredSenders, isBulk, parseUnsubscribe, writtenTo, type SenderSummary, type Unsubscribe } from "./ignored-senders";
+import { ignoredSenders, isBulk, openableUnsubscribe, parseUnsubscribe, writtenTo, type SenderSummary, type Unsubscribe } from "./ignored-senders";
 import { matchesSearchHeader, searchTerms, type SearchFilters } from "./mail-search";
 import { keepMessage, messageKey, type CacheStatus } from "./local-mail-cache";
 import { perf } from "./perf-recorder";
@@ -2432,14 +2432,19 @@ export class Store {
    *  and it moves to the account's Spam folder. Undo takes all of it back. */
   markSpam(convs: Conversation[]) {
     let marked: MessageHeader[] = [];
+    // Who's marked as a spam sender, and what trains the junk filter: each conversation's newest email you received,
+    // not everyone in the thread (a colleague's replies to a spammer's email aren't spam).
+    let lead: MessageHeader[] = [];
     return this.removeAction(convs, "Moved to Spam", async (ids) => {
       marked = this.receivedOf(ids);
       if (!marked.length) return { failed: ids, text: "Only emails you received can be marked as spam" };
+      lead = convs.map((c) => this.receivedOf(c.ids).sort((a, b) => +new Date(b.date) - +new Date(a.date))[0]).filter((m): m is MessageHeader => !!m);
+      if (!lead.length) lead = marked.slice(0, 1);
       this.forgetArchived(convs);
-      await this.saveSpamFeedback(markedSpam(this.spamFeedback, marked, this.me));
+      await this.saveSpamFeedback(markedSpam(this.spamFeedback, lead, this.me));
       // Train first (the ids change when they move). An older Thunderbird without the Experiment: just the junk flag.
-      if (typeof api.sparkJunk?.classify === "function") await api.sparkJunk.classify(marked.map((m) => m.id), "spam");
-      else await Promise.all(marked.map((m) => api.messages.update(m.id, { junk: true })));
+      if (typeof api.sparkJunk?.classify === "function") await api.sparkJunk.classify(lead.map((m) => m.id), "spam");
+      else await Promise.all(lead.map((m) => api.messages.update(m.id, { junk: true })));
       const byFolder = new Map<string, MessageId[]>();
       for (const m of marked) {
         const spam = this.roleFolder(m.folder?.accountId, "junk");
@@ -2451,7 +2456,7 @@ export class Store {
     }, true, "move to Spam", async (current) => {
       if (typeof api.sparkJunk?.classify === "function") await api.sparkJunk.classify(current, "unknown");
       else await Promise.all(current.map((id) => api.messages.update(id, { junk: false })));
-      await this.saveSpamFeedback(unmarkedSpam(this.spamFeedback, marked));
+      await this.saveSpamFeedback(unmarkedSpam(this.spamFeedback, lead));
     });
   }
 
@@ -3186,7 +3191,7 @@ export class Store {
       const reply = await Promise.resolve(api.sparkLinks.unsubscribe(how.oneClick)).catch(() => null);
       if (reply?.ok) result = "done";
     }
-    if (result === "failed" && how.web) {
+    if (result === "failed" && how.web && openableUnsubscribe(how.web)) {
       await Promise.resolve(api.windows?.openDefaultBrowser?.(how.web) ?? window.open(how.web, "_blank", "noopener")).catch(() => {});
       result = "page";
     }

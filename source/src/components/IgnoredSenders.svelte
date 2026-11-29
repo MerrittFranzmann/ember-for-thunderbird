@@ -19,8 +19,11 @@
       if (how === "failed") return;
       if (how === "email" && sender.unsubscribe.mailto) {
         composer.openNew([{ name: "", email: sender.unsubscribe.mailto.to }]);
-        // The list's own subject and body (some list servers act on a command in the body).
+        // The list's own subject and body (some list servers act on a command in the body), from the address the
+        // list sends to (list servers unsubscribe the From address).
         if (composer.draft) {
+          const own = composer.defaultIdentityFor(sender.latest)?.id;
+          if (own) composer.setIdentity(own);
           composer.draft.subject = sender.unsubscribe.mailto.subject;
           composer.draft.html = `<div>${escapeHtml(sender.unsubscribe.mailto.body).replace(/\n/g, "<br>")}</div>`;
         }

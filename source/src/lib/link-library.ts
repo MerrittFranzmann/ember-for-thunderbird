@@ -64,7 +64,7 @@ const VAGUE = /^(?:here|click here|this|this link|link|the link|open|view|view (
 function ownPart(full: MessagePart): { html?: string; text?: string } {
   const bodies = extractBodies(full);
   if (bodies.html !== undefined) {
-    const at = bodies.html.search(/<(?:div|blockquote|span)\b[^>]*(?:class\s*=\s*["'][^"']*\b(?:gmail_quote|yahoo_quoted|moz-cite-prefix)\b|type\s*=\s*["']cite["']|id\s*=\s*["']divRplyFwdMsg["'])/i);
+    const at = bodies.html.search(/<(?:div|blockquote|span)\b[^>]*(?:class\s*=\s*["'][^"']*\b(?:gmail_quote|yahoo_quoted|moz-cite-prefix)\b|type\s*=\s*["']cite["']|id\s*=\s*["'](?:divRplyFwdMsg|OLK_SRC_BODY_SECTION|mail-editor-reference-message-container)["'])/i);
     return { html: at > 0 ? bodies.html.slice(0, at) : bodies.html };
   }
   return bodies.text !== undefined ? { text: splitQuotedText(bodies.text).text } : {};
@@ -116,6 +116,23 @@ export interface ReceivedLink {
   mentions: number;
   lastDate: Date;
   domain: string;
+  /** Every received email that shared it, oldest first (who's credited depends on the approved senders). */
+  shares: { message: MessageHeader; domain: string }[];
+}
+
+/** Parameters that only track who clicked (a Google Doc's comment emails each add their own `ts`), dropped
+ *  when telling links apart; the link opened is the one in the email. */
+const TRACKING = /^(?:utm_.*|ts|usp|si|st|dl|disco|fbclid|gclid|mc_cid|mc_eid|ref_src)$/i;
+/** What makes two links the same: a Google document or Drive file by its id, else the address without tracking. */
+export function linkIdentity(url: string): string {
+  try {
+    const u = new URL(url);
+    const host = u.hostname.toLowerCase().replace(/^www\./, "");
+    const doc = /^(?:docs|drive)\.google\.com$/.test(host) ? /\/d\/([\w-]{10,})/.exec(u.pathname)?.[1] || u.searchParams.get("id") : null;
+    if (doc) return `google:${doc}`;
+    const kept = [...u.searchParams.entries()].filter(([name]) => !TRACKING.test(name)).sort(([a], [b]) => a.localeCompare(b));
+    return `${host}${u.pathname.replace(/\/+$/, "")}${kept.length ? `?${new URLSearchParams(kept)}` : ""}`;
+  } catch { return url; }
 }
 
 /** Each link once, credited to the first received email with it; newest shares first. */
@@ -129,14 +146,18 @@ export function libraryLinks(records: { message: MessageHeader; links: FoundLink
     if (mid && seen.has(mid)) continue;
     if (mid) seen.add(mid);
     for (const link of links) {
-      const existing = byUrl.get(link.url);
+      const id = linkIdentity(link.url);
+      const existing = byUrl.get(id);
       if (existing) {
+        if (existing.shares.some((share) => share.message === message)) continue; // one email, the link twice
         existing.mentions++;
         existing.lastDate = new Date(message.date);
+        existing.shares.push({ message, domain: domainOf(message.author) });
         if (!existing.link.text && link.text) { existing.link = { ...existing.link, text: link.text }; existing.title = linkTitle(existing.link); }
         continue;
       }
-      byUrl.set(link.url, { key: `${message.id}:${link.url}`, link, title: linkTitle(link), message, mentions: 1, lastDate: new Date(message.date), domain: domainOf(message.author) });
+      const domain = domainOf(message.author);
+      byUrl.set(id, { key: `${message.id}:${link.url}`, link, title: linkTitle(link), message, mentions: 1, lastDate: new Date(message.date), domain, shares: [{ message, domain }] });
     }
   }
   return [...byUrl.values()].sort((a, b) => +new Date(b.message.date) - +new Date(a.message.date));
@@ -147,11 +168,21 @@ export type LinkGrouping = "none" | "sender" | "conversation" | "service";
 export function filterLinks(items: ReceivedLink[], options: { approvedOnly: boolean; domains: string[]; query: string; service: LinkService | "all" }): ReceivedLink[] {
   const allowed = new Set(options.domains);
   const q = options.query.trim().toLowerCase();
-  return items.filter((item) => {
-    if (options.approvedOnly && !allowed.has(item.domain)) return false;
-    if (options.service !== "all" && item.link.service !== options.service) return false;
-    return !q || [item.title, item.link.url, item.link.service, item.message.author, item.message.subject, item.domain].some((v) => (v || "").toLowerCase().includes(q));
-  });
+  const out: ReceivedLink[] = [];
+  for (const original of items) {
+    let item = original;
+    if (options.approvedOnly) {
+      // Credited to the first approved sender who shared it (a newsletter that linked it first doesn't hide it).
+      const approved = (original.shares || [{ message: original.message, domain: original.domain }]).filter((share) => allowed.has(share.domain));
+      if (!approved.length) continue;
+      const first = approved[0];
+      item = first.message === original.message ? original : { ...original, key: `${first.message.id}:${original.link.url}`, message: first.message, domain: first.domain, mentions: approved.length, lastDate: new Date(approved[approved.length - 1].message.date) };
+    }
+    if (options.service !== "all" && item.link.service !== options.service) continue;
+    if (q && ![item.title, item.link.url, item.link.service, item.message.author, item.message.subject, item.domain].some((v) => (v || "").toLowerCase().includes(q))) continue;
+    out.push(item);
+  }
+  return options.approvedOnly ? out.sort((a, b) => +new Date(b.message.date) - +new Date(a.message.date)) : out;
 }
 
 export function groupLinks(items: ReceivedLink[], grouping: LinkGrouping, conversation: (message: MessageHeader) => { key: string; label: string }): { key: string; label?: string; links: ReceivedLink[] }[] {

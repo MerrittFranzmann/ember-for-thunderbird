@@ -54,6 +54,9 @@
   let discoveryError = $state("");
   let discoveryComplete = $state(false);
   let markTimer: any;
+  // What auto-read already handled: the conversation and the emails it had. The reader reloads on any move or
+  // delete anywhere; without this, an email the user just marked unread was marked read again a second later.
+  let markedFor: { key: string; ids: Set<number> } | null = null;
   let historyPanel = $state<QuotedHistoryRequest | null>(null);
   let historyFallback = $state(false);
   let historyBusy = $state<number | null>(null);
@@ -134,6 +137,7 @@
     if (!c) {
       resetHistory();
       clearTimeout(markTimer);
+      markedFor = null;
       request++;
       messages = [];
       expanded = {};
@@ -152,6 +156,7 @@
     if (changed) {
       resetHistory();
       clearTimeout(markTimer);
+      markedFor = null; // opened (again): its unread mail is read
       loadedKey = c.key;
       messages = [];
       expanded = {};
@@ -227,10 +232,15 @@
   function scheduleMarkRead(c: Conversation) {
     clearTimeout(markTimer);
     if (!store.settings.autoMarkRead || !messages.some((m) => m.read === false)) return;
-    markTimer = setTimeout(() => {
-      if (lock.covering) return; // locked meanwhile: nobody read it
-      if (store.readerOpen && store.selected?.key === c.key) store.setRead([store.selected], true);
-    }, store.settings.markReadDelay);
+    if (markedFor?.key === c.key && messages.every((m) => markedFor!.ids.has(m.id))) return;
+    markedFor = { key: c.key, ids: new Set(messages.map((m) => m.id)) };
+    const fire = () => {
+      if (!(store.readerOpen && store.selected?.key === c.key)) return;
+      // Only once it's on screen: not behind the lock, nor while Ember is minimized or hidden.
+      if (lock.covering || !store.shown || document.visibilityState !== "visible") { markTimer = setTimeout(fire, 2000); return; }
+      store.setRead([store.selected], true);
+    };
+    markTimer = setTimeout(fire, store.settings.markReadDelay);
   }
 
   function expandAll(value: boolean) {

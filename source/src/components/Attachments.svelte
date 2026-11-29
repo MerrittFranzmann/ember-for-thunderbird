@@ -10,6 +10,7 @@
   import Links from "./Links.svelte";
   import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
   import { attachmentMenuItems, type FileAction } from "../lib/context-menu";
+  import { scanner } from "../lib/virustotal-scanner.svelte";
 
   let query = $state("");
   let preview = $state<ReceivedAttachment | null>(null);
@@ -55,7 +56,15 @@
   function tab(value: "files" | "links") {
     if (value !== store.settings.attachmentTab) void store.setSetting("attachmentTab", value).catch(() => {});
   }
-  async function act(item: ReceivedAttachment, action: "open" | "save") {
+  /** A file VirusTotal flagged (in the reader) isn't opened, previewed or saved here without asking either. */
+  function guarded(item: ReceivedAttachment, action: "open" | "save" | "preview", run: () => unknown) {
+    if (scanner.result(item.message.id, item.attachment)?.status !== "flagged") { void run(); return; }
+    const verb = action === "save" ? "Save" : action === "preview" ? "Preview" : "Open";
+    store.toast({ text: `VirusTotal flagged ${item.attachment.name || "this file"} as harmful.`, kind: "error", timeout: 8000, action: { label: `${verb} anyway`, run: () => void run() } });
+  }
+  function showPreview(item: ReceivedAttachment) { guarded(item, "preview", () => (preview = item)); }
+  function act(item: ReceivedAttachment, action: "open" | "save") { guarded(item, action, () => doAct(item, action)); }
+  async function doAct(item: ReceivedAttachment, action: "open" | "save") {
     const key = `${item.key}:${action}`;
     busy[key] = true;
     try { await (action === "open" ? openAttachment : saveAttachment)(item.message.id, item.attachment); }
@@ -68,7 +77,7 @@
     e.preventDefault(); e.stopPropagation();
     const a = item.attachment;
     const run = async (action: FileAction) => {
-      if (action === "preview") preview = item;
+      if (action === "preview") showPreview(item);
       else if (action === "open" || action === "save") void act(item, action);
       else if (action === "show-email") showMessage(item);
       else if (action === "copy-name") {
@@ -130,13 +139,13 @@
           <li class="file" oncontextmenu={(e) => fileMenu(e, item)}>
             <span class="file-icon"><Icon name={a.contentType.startsWith("image/") ? "image" : "clip"} size={23} /><span>{a.name.split(".").length > 1 ? a.name.split(".").pop()?.slice(0, 7).toUpperCase() : "FILE"}</span></span>
             <div class="file-info">
-              <button class="filename" title={a.name} disabled={busy[`${item.key}:open`]} onclick={() => previewKind(a) ? preview = item : act(item, "open")}>{a.name || "Attachment"}</button>
+              <button class="filename" title={a.name} disabled={busy[`${item.key}:open`]} onclick={() => previewKind(a) ? showPreview(item) : act(item, "open")}>{a.name || "Attachment"}</button>
               <div class="sender" title={item.message.author}>{displayName(item.message.author)} <span>· {fileSize(a.size)} · <time title={fullDate(item.message.date)}>{listDate(item.message.date)}</time></span></div>
               <button class="source" title={item.message.subject} onclick={() => showMessage(item)}>{item.message.subject || "(no subject)"}</button>
               {#if item.domain}<span class="domain" class:trusted={approved}>{item.domain}{approved ? " · Approved" : ""}</span>{/if}
             </div>
             <div class="file-actions">
-              {#if previewKind(a)}<button class="icon-btn" title="Preview attachment" aria-label="Preview {a.name}" onclick={() => (preview = item)}><Icon name="search" size={17} /></button>{/if}
+              {#if previewKind(a)}<button class="icon-btn" title="Preview attachment" aria-label="Preview {a.name}" onclick={() => showPreview(item)}><Icon name="search" size={17} /></button>{/if}
               <button class="icon-btn" title="Open attachment" aria-label="Open {a.name}" disabled={busy[`${item.key}:open`]} onclick={() => act(item, "open")}><Icon name="open" size={17} /></button>
               <button class="icon-btn" title="Save attachment" aria-label="Save {a.name}" disabled={busy[`${item.key}:save`]} onclick={() => act(item, "save")}><Icon name="download" size={17} /></button>
               <button class="icon-btn" title="Show source conversation" aria-label="Show email for {a.name}" onclick={() => showMessage(item)}><Icon name="mail" size={17} /></button>

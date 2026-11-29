@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { filterLinks, groupLinks, libraryLinks, linkKind, linkTitle, messageLinks } from "../src/lib/link-library";
+import { filterLinks, groupLinks, libraryLinks, linkIdentity, linkKind, linkTitle, messageLinks } from "../src/lib/link-library";
 import type { MessageHeader, MessagePart } from "../src/lib/types";
 
 const html = (body: string): MessagePart => ({ contentType: "multipart/alternative", headers: {}, parts: [{ contentType: "text/html", headers: {}, body }] } as any);
@@ -72,5 +72,24 @@ describe("the library", () => {
     expect(filterLinks(items, { approvedOnly: false, domains: [], query: "", service: "YouTube" })).toHaveLength(2);
     expect(filterLinks(items, { approvedOnly: false, domains: [], query: "rough", service: "all" })).toHaveLength(1);
     expect(groupLinks(items, "service", () => ({ key: "", label: "" })).map((g) => [g.label, g.links.length])).toEqual([["Frame.io", 1], ["YouTube", 2]]);
+  });
+});
+
+describe("one link, however it's dressed", () => {
+  const doc = (ts: string) => ({ url: `https://docs.google.com/document/d/1AbCdEfGhIjKlMnOp/edit?usp=sharing_eil&ts=${ts}`, service: "Google Drive", kind: "Doc" } as any);
+  const domainOf = (a: string) => a.split("@")[1]?.replace(">", "") || "";
+  it("tells links apart without tracking parameters", () => {
+    expect(linkIdentity(doc("1").url)).toBe(linkIdentity(doc("2").url));
+    expect(linkIdentity("https://example.com/a?utm_source=x&id=7")).toBe(linkIdentity("https://example.com/a?id=7"));
+    expect(linkIdentity("https://example.com/a?id=7")).not.toBe(linkIdentity("https://example.com/a?id=8"));
+  });
+  it("credits the first approved sender, even when a newsletter linked it first", () => {
+    const links = libraryLinks([
+      { message: header(1, "News <n@unknown.example>", "2026-11-01"), links: [doc("1")] },
+      { message: header(2, "Boss <b@work.example>", "2026-11-10"), links: [doc("2")] },
+    ], domainOf);
+    expect(links).toHaveLength(1);
+    const shown = filterLinks(links, { approvedOnly: true, domains: ["work.example"], query: "", service: "all" });
+    expect(shown.map((l) => [l.message.id, l.domain, l.mentions])).toEqual([[2, "work.example", 1]]);
   });
 });

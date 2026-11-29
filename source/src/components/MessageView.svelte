@@ -181,8 +181,10 @@
   // Spam (spam.ts): this email's conversation (or just this email) marked either way.
   const inSpamFolder = $derived(store.roleOfFolder(msg.folder?.id) === "junk" && !store.me.has(emailOf(msg.author).toLowerCase()));
   function spamVerdict(spam: boolean) {
-    const conv = store.conversations.find((c) => c.ids.includes(msg.id)) || { key: `message:${msg.id}`, ids: [msg.id], latest: msg } as any;
-    return spam ? store.markSpam([conv]) : store.notSpam([conv]);
+    // Spam: this email alone (the banner is about it; the rest of its thread may be colleagues). Not spam: its conversation.
+    const own = { key: `message:${msg.id}`, ids: [msg.id], latest: msg } as any;
+    const conv = store.conversations.find((c) => c.ids.includes(msg.id)) || own;
+    return spam ? store.markSpam([own]) : store.notSpam([conv]);
   }
 
   // Right-clicks (context-menu.ts): a sender or recipient (anything marked data-address), or an attachment.
