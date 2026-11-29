@@ -61,6 +61,13 @@ describe("conversation regressions", () => {
     const b = m({ author: "b@x.org", subject: "Two", headerMessageId: "b" });
     expect(groupConversations([a, b], opts({ "<a>": ["<missing>"], b: ["missing"] }))).toHaveLength(1);
   });
+  it("keeps a second reply chain apart even when the first chain's starter has no References", () => {
+    const a0 = m({ author: "Ada <ada@x.org>", subject: "Budget", recipients: ["me@x.org"] });
+    const a1 = m({ author: "Ada <ada@x.org>", subject: "Budget", recipients: ["me@x.org"] });
+    const b1 = m({ author: "Ada <ada@x.org>", subject: "Budget", recipients: ["me@x.org"] });
+    const convs = groupConversations([a0, a1, b1], opts({ [a1.headerMessageId]: [a0.headerMessageId], [b1.headerMessageId]: ["absent-b0"] }));
+    expect(convs.map((x) => x.count).sort()).toEqual([1, 2]);
+  });
   it("keeps explicit unrelated chains with reused subjects separate", () => {
     const a = m({ author: "ada@x.org", subject: "Weekly update", date: new Date(2026, 9, 1) });
     const b = m({ author: "ada@x.org", subject: "Weekly update", date: new Date(2026, 9, 2) });

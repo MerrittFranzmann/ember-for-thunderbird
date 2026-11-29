@@ -76,8 +76,9 @@ var sparkAgent = class extends ExtensionCommon.ExtensionAPI {
             const chunk = {};
             let read = 0;
             while (input.available() > 0 && (read = reader.readString(65536, chunk))) conn.buffer += chunk.value;
-            if (!read && input.available() === 0 && conn.buffer.length > 1 << 20) throw new Error("request too large");
             const [lines, rest] = agentLines(conn.buffer);
+            // A request (one line) over 1 MB, still without its newline: the connection goes.
+            if (rest.length > 1 << 20) throw new Error("request too large");
             conn.buffer = rest;
             for (const line of lines) dispatch(conn, line);
             wait();

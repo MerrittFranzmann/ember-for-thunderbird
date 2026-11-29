@@ -132,7 +132,7 @@ export function entryFor(method: string, params: any, outcome: { result?: any; e
         if (typeof value === "boolean") change[key] = value;
       }
       if (typeof params?.note === "string") change.note = clean(params.note, 300);
-      return { ...base, kind: "mark", emails: ids.slice(0, 50).map((id) => ref(id)!).filter(Boolean), change, ...(ctx.before && !outcome.error ? { before: ctx.before } : {}) };
+      return { ...base, kind: "mark", emails: uniqueEmails(ids.slice(0, 50).map((id) => ref(id)!).filter(Boolean)), change, ...(ctx.before && !outcome.error ? { before: ctx.before } : {}) };
     }
     case "draft": return { ...base, kind: "draft", emails: one(null, r.replied_to || params?.id), ...(r.draft_id ? { draft: String(r.draft_id) } : {}), preview: clean(params?.text, PREVIEW_CHARS) };
     case "marked": return { ...base, kind: "check", what: "marked" };
@@ -160,7 +160,14 @@ export function addEntry(log: ActivityEntry[], entry: ActivityEntry, now: number
 
 /** A stored value as a log (damaged entries dropped). */
 export function readLog(value: any): ActivityEntry[] {
-  return Array.isArray(value) ? value.filter((e) => e && typeof e.id === "string" && typeof e.at === "number" && typeof e.kind === "string") : [];
+  return Array.isArray(value) ? value.filter((e) => e && typeof e.id === "string" && typeof e.at === "number" && typeof e.kind === "string")
+    .map((e) => (Array.isArray(e.emails) ? { ...e, emails: uniqueEmails(e.emails) } : e)) : [];
+}
+
+/** Each email once (an agent can name one twice, as "a@x" and "<a@x>"): the page keys its chips by id. */
+export function uniqueEmails(emails: EmailRef[]): EmailRef[] {
+  const seen = new Set<string>();
+  return emails.filter((m) => { const key = String(m?.id ?? "").trim().replace(/^<|>$/g, ""); if (!m || seen.has(key)) return false; seen.add(key); return true; });
 }
 
 // ---- how it's shown ----

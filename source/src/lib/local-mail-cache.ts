@@ -7,6 +7,7 @@ import { isFileAttachment } from "./attachments";
 import { messageLinks, type FoundLink } from "./link-library";
 
 const DAY = 86400000;
+const TOMBSTONE_MS = 10 * 60000;
 /** Background inventories wait this long after the last reading/scrolling activity. */
 export const INVENTORY_IDLE_MS = 5000;
 /** Between full inventories, a pass re-lists only folders whose counts changed (see fill). */
@@ -61,7 +62,16 @@ export class LocalMailCache {
   /** When each saved email was first added this session: an inventory never removes one added after it began
    *  (new mail arriving in a folder the inventory had already passed isn't in what it found). */
   private addedAt = new Map<string, number>();
-  private tombstones = new Set<string>();
+  /** Removed or moved emails (key → when): stale lists don't bring them back. Honoured for 10 minutes only —
+   *  mail can come back to the same place later (a Gmail label put back) without any "new mail" event. */
+  private tombstones = new Map<string, number>();
+  private buried(key: string): boolean {
+    const at = this.tombstones.get(key);
+    if (at === undefined) return false;
+    if (Date.now() - at < TOMBSTONE_MS) return true;
+    this.tombstones.delete(key);
+    return false;
+  }
   private updates = new Map<string, Partial<MessageHeader>>();
   private requests = new Map<string, Promise<any>>();
   private bodyKeys = new Set<string>();
@@ -83,6 +93,9 @@ export class LocalMailCache {
   empty = false;
   /** Each folder's counts at the last inventory ("total:unread:new"), and when the last full one ran. */
   private folderMarks = new Map<string, string>();
+  /** Every folder an inventory has listed (a forgotten mark, after a delete, still counts): one never seen —
+   *  renamed, moved or a new account's — is listed from 90 days back, not only its last few minutes. */
+  private seenFolders = new Set<string>();
   private lastFullInventoryAt = 0;
 
   /** Folder counts survive a background restart (Thunderbird suspends idle backgrounds). */
@@ -94,6 +107,7 @@ export class LocalMailCache {
       const { cacheFolderMarks } = await this.backend.storage.local.get("cacheFolderMarks");
       if (!cacheFolderMarks?.marks) return;
       this.folderMarks = new Map(Object.entries(cacheFolderMarks.marks));
+      for (const id of this.folderMarks.keys()) this.seenFolders.add(id);
       this.lastFullInventoryAt = Number(cacheFolderMarks.full) || 0;
     } catch { /* full inventory next time */ }
   }
@@ -235,7 +249,7 @@ export class LocalMailCache {
       const message = { ...original, ...this.updates.get(messageKey(original)) };
       const key = this.handles.get(message.id) && message.id < 0 ? this.handles.get(message.id)! : messageKey(message);
       if (revive) this.tombstones.delete(key);
-      if (this.tombstones.has(key)) continue;
+      if (this.buried(key)) continue;
       this.handles.set(message.id, key);
       if (message.id >= 0) this.liveIds.set(key, message.id);
       if (keepMessage(message)) {
@@ -386,7 +400,7 @@ export class LocalMailCache {
     this.bodyKeys.delete(key); this.fileKeys.delete(key); this.searchKeys.delete(key); this.headerValues.delete(key);
     for (const store of STORES) void this.write(store, key, undefined).catch(() => {});
   }
-  remove(messages: MessageHeader[]) { this.generation++; for (const message of messages) { const key = this.handles.get(message.id) || messageKey(message); this.tombstones.add(key); this.removeKey(key); } this.forgetFolderMarks(messages); this.progress({}); }
+  remove(messages: MessageHeader[]) { this.generation++; for (const message of messages) { const key = this.handles.get(message.id) || messageKey(message); this.tombstones.set(key, Date.now()); this.removeKey(key); } this.forgetFolderMarks(messages); this.progress({}); }
   /** A folder that lost mail may gain some and be back at the same counts (a draft replaced by a new one): its
    *  mark no longer proves it unchanged, so the next inventory (and the page's check) lists it again. */
   private forgetFolderMarks(messages: MessageHeader[]) {
@@ -399,7 +413,7 @@ export class LocalMailCache {
     if (id >= 0) return id;
     const key = this.handles.get(id);
     if (!key) throw new Error("This cached email is no longer available. Refresh the mailbox.");
-    if (this.tombstones.has(key)) throw new Error("This email has been moved or deleted. Refresh the mailbox.");
+    if (this.buried(key)) throw new Error("This email has been moved or deleted. Refresh the mailbox.");
     const live = this.liveIds.get(key);
     if (live !== undefined) return live;
     const message = this.headers.get(key);
@@ -472,8 +486,8 @@ export class LocalMailCache {
     for (const key of keys) { const header = this.allHeader(key); if (header && keepMessage(header)) headers.push(header); else removed.push(key); }
     return { headers, removed };
   }
-  idForKey(key: string): number | undefined { return this.tombstones.has(key) ? undefined : this.liveIds.get(key) ?? this.allHeader(key)?.id; }
-  removeKeys(keys: string[]) { this.generation++; for (const key of keys) { this.tombstones.add(key); this.removeKey(key); } this.progress({}); }
+  idForKey(key: string): number | undefined { return this.buried(key) ? undefined : this.liveIds.get(key) ?? this.allHeader(key)?.id; }
+  removeKeys(keys: string[]) { this.generation++; for (const key of keys) { this.tombstones.set(key, Date.now()); this.removeKey(key); } this.progress({}); }
   private allHeader(key: string): MessageHeader | undefined {
     const header = this.headers.get(key); if (!header) return undefined;
     let id = this.liveIds.get(key) ?? this.synthetic.get(key);
@@ -585,7 +599,7 @@ export class LocalMailCache {
     // events; the full inventory every 6 h catches anything missed.
     const recent = new Date(Math.max(since.getTime(), (this.lastInventoryAt || 0) - 10 * 60000));
     const queries: any[] = !plan ? [] : plan.full ? [{ fromDate: since }, { flagged: true }]
-      : [...plan.changed].map((folderId) => ({ folderId, fromDate: recent }));
+      : [...plan.changed].map((folderId) => ({ folderId, fromDate: this.seenFolders.has(folderId) ? recent : since }));
     try {
       for (const query of queries) {
         let page = await withDeadline<any>(this.backend.messages.query(query), 20000, undefined, "Caching mail index");
@@ -595,7 +609,7 @@ export class LocalMailCache {
           // Thunderbird searches every folder on its main thread; yield it back the moment the user is active.
           if (whenIdle && this.foregroundHolds > 0) { if (page.id) void this.backend.messages.abortList?.(page.id); inventoryDone?.({ abandoned: true }); this.progress({ phase: "idle" }); return; }
           this.register(page.messages);
-          for (const header of page.messages) { const key = messageKey(header); const current = { ...header, ...this.updates.get(key) }; if (!this.tombstones.has(key) && keepMessage(current)) found.set(key, current); }
+          for (const header of page.messages) { const key = messageKey(header); const current = { ...header, ...this.updates.get(key) }; if (!this.buried(key) && keepMessage(current)) found.set(key, current); }
           this.progress({ total: found.size });
           if (!page.id) break;
           page = await withDeadline<any>(this.backend.messages.continueList(page.id), 20000, undefined, "Caching mail index");
@@ -605,7 +619,7 @@ export class LocalMailCache {
       if (plan && !plan.full) {
         for (const [key, header] of this.headers) {
           const folderId = header.folder?.id;
-          if (!folderId || !plan.marks.has(folderId) || found.has(key) || this.tombstones.has(key)) continue;
+          if (!folderId || !plan.marks.has(folderId) || found.has(key) || this.buried(key)) continue;
           const current = { ...header, ...this.updates.get(key) };
           if (keepMessage(current)) found.set(key, current);
         }
@@ -613,11 +627,13 @@ export class LocalMailCache {
       // Only a complete, uninterrupted inventory may remove missing disk entries (a partial one: only those
       // of folders that no longer exist).
       if (this.paused) { this.progress({ phase: "paused" }); return; }
-      if (inventory && generation === this.generation) for (const key of this.headers.keys()) if (!found.has(key) && (this.addedAt.get(key) ?? 0) < startedAt) this.removeKey(key);
+      const removing = inventory && generation === this.generation;
+      if (removing) for (const key of this.headers.keys()) if (!found.has(key) && (this.addedAt.get(key) ?? 0) < startedAt) this.removeKey(key);
       if (inventory && plan) {
         this.lastInventoryAt = Date.now();
-        if (plan.full) this.lastFullInventoryAt = this.lastInventoryAt;
-        if (plan.marks.size) { this.folderMarks = plan.marks; void this.saveFolderMarks(); }
+        // A full pass that couldn't remove what's gone (mail changed meanwhile) doesn't count: the next one is full too.
+        if (plan.full && removing) this.lastFullInventoryAt = this.lastInventoryAt;
+        if (plan.marks.size) { this.folderMarks = plan.marks; for (const id of plan.marks.keys()) this.seenFolders.add(id); void this.saveFolderMarks(); }
         inventoryDone?.({ messages: found.size, full: plan.full, relisted: plan.full ? -1 : plan.changed.size });
       }
       // One walk over the kept mail: account totals, and only the incomplete emails are copied and sorted
@@ -627,7 +643,7 @@ export class LocalMailCache {
       const queue: { message: MessageHeader; priority: number; time: number }[] = [];
       let total = 0, deferred = 0;
       for (const [key, header] of inventory ? found : this.headers) {
-        if (!inventory && this.tombstones.has(key)) continue;
+        if (!inventory && this.buried(key)) continue;
         const time = +new Date(header.date);
         if (!header.flagged && time < now - 90 * DAY) continue;
         // Spam isn't shown in Ember, and Thunderbird often can't hand its emails over ("An unexpected error

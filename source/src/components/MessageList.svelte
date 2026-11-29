@@ -219,17 +219,13 @@
     return s.size;
   }
 
+  // ↑/↓ (and Shift for picking) are App.svelte's window shortcuts; handling them here too moved two rows.
   function onListKey(e: KeyboardEvent) {
     if ((e.target as HTMLElement)?.closest("button")) return;
-    if (e.key === "ArrowDown") {
-      store.move(1);
-      e.preventDefault();
-    } else if (e.key === "ArrowUp") {
-      store.move(-1);
-      e.preventDefault();
-    } else if (e.key === "Enter" && store.selected) {
+    if (e.key === "Enter" && store.selected) {
       open(store.selected);
       e.preventDefault();
+      e.stopPropagation();
     }
   }
 
@@ -240,7 +236,9 @@
     e.preventDefault();
     // A picked row's menu acts on every picked conversation; another row's on that row alone.
     if (!store.picked.has(c.key)) store.clearPicks();
-    menu = { x: Math.min(e.clientX, innerWidth - 220), y: Math.min(e.clientY, innerHeight - 230), conv: c };
+    // From the keyboard (the context-menu key, Shift+F10) the event has no position: under the row instead.
+    const at = e.clientX || e.clientY ? { x: e.clientX, y: e.clientY } : (() => { const r = (e.currentTarget as HTMLElement).getBoundingClientRect(); return { x: r.left + 48, y: r.top + 28 }; })();
+    menu = { x: Math.min(at.x, innerWidth - 220), y: Math.min(at.y, innerHeight - 230), conv: c };
     tick().then(() => {
       // Kept on screen by its real height (it grows with the items that apply).
       const h = menuEl?.offsetHeight || 0;
@@ -258,9 +256,16 @@
   function menuKey(e: KeyboardEvent) {
     const items = Array.from(menuEl?.querySelectorAll<HTMLButtonElement>("button") || []);
     const i = items.indexOf(document.activeElement as HTMLButtonElement);
+    // The letters shown beside the items act on the menu's conversations, not the selected one.
+    const key = e.metaKey || e.ctrlKey || e.altKey ? "" : e.key.toLowerCase();
     if (e.key === "Escape") { closeMenu(); viewport?.focus(); }
     else if (e.key === "ArrowDown") items[(i + 1) % items.length]?.focus();
     else if (e.key === "ArrowUp") items[(i - 1 + items.length) % items.length]?.focus();
+    else if (key === "e") actAll((xs) => store.archive(xs));
+    else if (key === "s") actAll((xs) => store.toggleStar(xs));
+    else if (key === "u") actAll((xs) => store.toggleRead(xs));
+    else if (key === "m") actAll((xs) => onMove(xs));
+    else if (key === "#" || key === "backspace" || key === "delete") actAll((xs) => store.trash(xs));
     else return;
     e.preventDefault(); e.stopPropagation();
   }
@@ -354,6 +359,8 @@
         {@const sel = store.selected?.key === c.key}
         {@const picked = store.picked.has(c.key)}
         {@const answers = responses(c)}
+        <!-- Enter is the list's (onListKey); a row handler too opened the email twice. -->
+        <!-- svelte-ignore a11y_click_events_have_key_events -->
         <div
           id={"row-" + cssId(c.key)}
           class="row"
@@ -368,8 +375,7 @@
           tabindex="-1"
           onmousedown={(e) => { if (e.shiftKey) e.preventDefault(); }}
           onclick={(e) => rowClick(e, c)}
-          oncontextmenu={(e) => openMenu(e, c)}
-          onkeydown={(e) => e.key === "Enter" && open(c)}>
+          oncontextmenu={(e) => openMenu(e, c)}>
           <span class="dot" class:on={c.unread > 0} aria-hidden="true"></span>
           <span class="avatar-wrap">
             <Avatar from={c.latest.author} cat={c.cat} size={38} />

@@ -27,7 +27,7 @@ const DATE = new RegExp(
   `|(?<day2>\\d{1,2})${ORD}\\s+(?:of\\s+)?(?<mo2>${MO})` +
   `|(?<nm>\\d{1,2})\\/(?<nd>\\d{1,2})(?:\\/(?<ny>\\d{2,4}))?)\\b`, "gi");
 const T = "(\\d{1,2})(?::(\\d{2}))?\\s*(a\\.?m\\.?|p\\.?m\\.?)?";
-const RANGE = new RegExp(`^(?:from|between)?\\s*${T}\\s*(?:-|–|—|to|and|until|till)\\s*${T}(?![\\d:])`, "i");
+const RANGE = new RegExp(`^(?:from|between|at|@|around)?\\s*${T}\\s*(?:-|–|—|to|and|until|till)\\s*${T}(?![\\d:])`, "i");
 const SINGLE = new RegExp(`^(?:at|@|around|by)?\\s*(?:${T}(?![\\d:/])|(noon|midday))`, "i");
 const PART = /^(?:in\s+the\s+|at\s+|for\s+)?(morning|afternoon|evening|lunch(?:time)?|noon|tonight)\b/i;
 // A time written on its own (before a date, or with no date): "3pm", "2-3pm" (only the end has am/pm), "9:30-10am", "noon".
@@ -90,6 +90,9 @@ function dayOf(groups: Record<string, string | undefined>, ref: Date): Date | nu
     let d = new Date(year ?? today.getFullYear(), month, day);
     if (d.getMonth() !== month) return null;
     if (year === undefined && d.getTime() < today.getTime() - 31 * DAY) d = new Date(today.getFullYear() + 1, month, day);
+    // "Dec 30" in an email from early January: last month's, not next December's.
+    const lastYear = new Date(today.getFullYear() - 1, month, day);
+    if (year === undefined && d.getTime() - today.getTime() > 300 * DAY && lastYear.getMonth() === month && lastYear.getTime() >= today.getTime() - 31 * DAY) d = lastYear;
     return d;
   };
   if (groups.rel) return plus(groups.rel.toLowerCase() === "tomorrow" ? 1 : 0);
@@ -114,6 +117,7 @@ function dayOf(groups: Record<string, string | undefined>, ref: Date): Date | nu
   return null;
 }
 
+const nextMidnight = (day: Date) => new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1).getTime();
 const at = (day: Date, minutes: number) => new Date(day.getFullYear(), day.getMonth(), day.getDate(), 0, minutes).getTime();
 
 /** Days with times written in some text, in order. A day without a time is kept only with `days`. */
@@ -124,8 +128,10 @@ export function findTimes(text: string, ref: Date, { days = false } = {}): Found
     const day = dayOf(groups, ref);
     if (!day) continue;
     const after = text.slice(match.index! + match[0].length, match.index! + match[0].length + 40);
-    // "tonight" is a day and a time.
-    let time = groups.rel?.toLowerCase() === "tonight" ? { from: 19 * 60, to: 21 * 60, length: 0 } : timeAt(after);
+    // "tonight" is a day and a time: its own ("tonight at 8" is 8 pm), else the evening.
+    const tonight = groups.rel?.toLowerCase() === "tonight";
+    let time = timeAt(after);
+    if (tonight) time = !time ? { from: 19 * 60, to: 21 * 60, length: 0 } : time.from >= 60 && time.from < 12 * 60 && !/a\.?m/i.test(after.slice(0, time.length)) ? { ...time, from: time.from + 720, to: time.to + 720 } : time;
     let index = match.index!, length = match[0].length + (time?.length || 0);
     if (!time) {
       // "at 2pm on Thursday", "the morning of Nov 19".
@@ -148,7 +154,8 @@ export function findTimes(text: string, ref: Date, { days = false } = {}): Found
     if (found.some((f) => index < f.index + f.text.length)) continue;
     found.push(time
       ? { text: text.slice(index, index + length).trim(), index, start: at(day, time.from), end: at(day, time.to), allDay: false, timed: true }
-      : { text: text.slice(index, index + length), index, start: day.getTime(), end: (last || day).getTime() + DAY, allDay: true, timed: false });
+      // The next midnight by the calendar (a day the clocks change is 23 or 25 hours long).
+      : { text: text.slice(index, index + length), index, start: day.getTime(), end: nextMidnight(last || day), allDay: true, timed: false });
   }
   return found;
 }

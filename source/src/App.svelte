@@ -129,7 +129,8 @@
   // Leaving a search (sidebar, Back) puts the bar away unless something is typed in it.
   $effect(() => {
     if (store.view.kind === "search") return;
-    untrack(() => { if (!store.searchText.trim()) { searchOpen = false; searchFiltersOpen = false; } });
+    // Its filters go too: kept, they'd silently narrow the next search with nothing on screen saying so.
+    untrack(() => { store.searchFilters = {}; if (!store.searchText.trim()) { searchOpen = false; searchFiltersOpen = false; } });
   });
 
   function submitSearch(e: Event) {
@@ -209,8 +210,13 @@
     }
     if (composer.open || moveTarget || calendar.editor || document.querySelector(".attachment-preview")) return;
     if (e.key === "Escape" && document.querySelector(".history-panel")) return;
+    // An open menu (a row's or a mailbox's) handles its own keys: none of them act on the selected email.
+    if ((e.target as HTMLElement)?.closest?.('[role="menu"]')) return;
+    // Attachments, Trip, Senders, Activity and Calendar fill the list behind them without showing it or the
+    // selection bar: ⌘A there must not pick (and then let Delete trash) mail nobody can see.
+    const listShown = !["attachments", "senders", "trip", "activity", "calendar"].includes(store.view.kind);
     // ⌘A in a list: pick every conversation in it (bulk actions).
-    if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "a" && !isTyping(e.target) && store.navOrder.length && !(e.target as HTMLElement)?.closest?.(".col-reader")) {
+    if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "a" && listShown && !isTyping(e.target) && store.navOrder.length && !(e.target as HTMLElement)?.closest?.(".col-reader")) {
       e.preventDefault();
       store.pickAll();
       return;
@@ -227,7 +233,7 @@
     const c = store.selected;
     const k = e.key;
     // The picked conversations when there are any (bulk), else the selected one.
-    const targets = store.targets(c);
+    const targets = listShown ? store.targets(c) : c ? [c] : [];
     let handled = true;
     switch (k) {
       case "j":
@@ -392,14 +398,14 @@
     {/if}
     <div class="list-head">
       {#if store.view.kind === "category" || store.view.kind === "search"}
-        <button class="icon-btn back" aria-label="Back to inbox" title="Back (Esc)" onclick={() => { store.searchText = ""; store.backToInbox(); }}><Icon name="chevronLeft" /></button>
+        <button class="icon-btn back" aria-label="Back to inbox" title="Back (Esc)" onclick={() => { if (store.view.kind === "search") clearSearch(); else { store.searchText = ""; store.backToInbox(); } }}><Icon name="chevronLeft" /></button>
       {/if}
       <h1>{store.viewTitle}</h1>
       <span class="n" title="Conversations">{store.view.kind !== "attachments" && store.view.kind !== "senders" && store.view.kind !== "trip" && store.view.kind !== "activity" && store.hasLoadedView && !store.cacheStreaming ? convCount.toLocaleString() : ""}</span>
       <span class="grow"></span>
       {#if store.loading}<span class="load-status">{store.view.kind === "attachments" ? "Finding files…" : store.refreshing ? "Refreshing…" : "Loading…"}</span><span class="mini-spin" aria-label={store.refreshing ? "Refreshing" : "Loading"}></span>{/if}
       {#if store.view.kind === "category"}
-        <button class="pill sm" onclick={() => store.setRead(store.navOrder, true, true)} disabled={!store.navOrder.some((c) => c.unread)}>Mark all read</button>
+        <button class="pill sm" onclick={() => store.setRead(store.listConversations, true, true)} disabled={!store.listConversations.some((c) => c.unread)}>Mark all read</button>
       {/if}
       <button class="icon-btn" aria-label="Refresh" title="Refresh" onclick={() => store.view.kind === "attachments" && store.settings.attachmentTab === "links" ? store.loadLinks() : store.refresh()}><Icon name="refresh" size={17} /></button>
     </div>

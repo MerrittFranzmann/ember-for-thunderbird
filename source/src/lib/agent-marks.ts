@@ -30,16 +30,23 @@ export function applyMarks(marks: AgentMarks, ids: string[], change: MarkChange,
   return next;
 }
 
-/** Marks set back to how they were before an agent changed them (Agent Activity's Undo); null: none. A reply
- *  draft linked since stays linked. */
-export function restoreMarks(marks: AgentMarks, before: Record<string, { reply?: boolean; important?: boolean; top?: boolean; note?: string } | null>, now = Date.now()): AgentMarks {
+/** Marks set back to how they were before an agent changed them (Agent Activity's Undo); null: none. Only the
+ *  fields that change set (`keys`) go back: what was changed since (by a later mark or the user) stays, and a
+ *  reply draft linked since stays linked. Without `keys`, every field goes back. */
+export function restoreMarks(marks: AgentMarks, before: Record<string, { reply?: boolean; important?: boolean; top?: boolean; note?: string } | null>, now = Date.now(), keys?: string[]): AgentMarks {
   const next = { ...marks };
-  for (const [raw, mark] of Object.entries(before)) {
+  const fields = (["reply", "important", "top", "note"] as const).filter((key) => !keys || keys.includes(key));
+  for (const [raw, old] of Object.entries(before)) {
     const id = aiKey({ headerMessageId: raw });
     if (!id) continue;
-    const draft = next[id]?.draft;
-    if (!mark && !draft) { delete next[id]; continue; }
-    next[id] = { ...(mark || {}), ...(draft ? { draft } : {}), at: now, by: "user" };
+    const mark: AgentMark = { ...(keys ? next[id] : { draft: next[id]?.draft }), at: now, by: "user" };
+    for (const key of fields) {
+      const value = old?.[key];
+      if (value === undefined) delete mark[key]; else (mark as any)[key] = value;
+    }
+    if (!mark.draft) delete mark.draft;
+    if (mark.reply === undefined && mark.important === undefined && mark.top === undefined && !mark.note && !mark.draft) delete next[id];
+    else next[id] = mark;
   }
   return next;
 }

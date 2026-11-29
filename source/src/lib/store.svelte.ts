@@ -444,7 +444,7 @@ export class Store {
   private listIds = new Set<string>();
   private bumpTimer: any = null;
   private recentMoves = new Map<string, { header: MessageHeader; at: number }>();
-  /** recentMoves' key: the Message-ID within an account (one email in two accounts is two copies to put back). */
+  /** recentMoves' key: the Message-ID within the account it moved from (one email in two accounts is two copies to put back). */
   private moveKey(m: MessageHeader) { return `${m.folder?.accountId || ""}|${m.headerMessageId}`; }
   private toastSeq = 0;
   private recipientsSeen = new Map<string, { name: string; count: number; last: number }>();
@@ -1121,7 +1121,7 @@ export class Store {
   /** Undo an agent's mark: the emails' marks as they were before. */
   async undoAgentMark(entry: ActivityEntry) {
     if (entry.kind !== "mark" || !entry.before || entry.undone) return;
-    const next = restoreMarks(this.agentMarks, entry.before);
+    const next = restoreMarks(this.agentMarks, entry.before, Date.now(), Object.keys(entry.change || {}));
     this.takeMarks(next);
     await api.storage.local.set({ agentMarks: next });
     this.agentActivity = this.agentActivity.map((e) => (e.id === entry.id ? { ...e, undone: true } : e));
@@ -1984,6 +1984,8 @@ export class Store {
     const inbox = this.inboxOfAccount(header.folder?.accountId);
     const view: View = !folderId || this.roleOfFolder(folderId) === "inbox" ? (inbox ? { kind: "smart", inbox } : { kind: "smart" }) : { kind: "folder", folderId };
     if (datasetKey(view) !== datasetKey(this.view) || this.view.kind === "category") await this.setView(view);
+    // Somewhere else was chosen while that loaded: don't put the email into (and select it in) that list.
+    if (datasetKey(view) !== datasetKey(this.view) || this.view.kind === "category") return;
     const key = messageKey(header);
     if (![...this.dataset.values()].some((m) => messageKey(m) === key)) this.add([header]);
     const conversation = this.conversations.find((c) => c.ids.some((mid) => { const m = this.get(mid); return !!m && messageKey(m) === key; }));
@@ -2108,9 +2110,11 @@ export class Store {
       if (i < 0) return undefined;
       for (let j = i + step; j >= 0 && j < order.length; j += step) if (!keys.includes(order[j].key)) return order[j];
     };
-    // The next visible conversation; else the next one in a collapsed date section (e.g. after
-    // archiving the last of Today, the following section moves to the top), before going back up.
-    const next = after(this.navOrder, 1) ?? after(this.buckets.flatMap((bucket) => bucket.conversations), 1) ?? after(this.navOrder, -1);
+    // The next visible conversation; else, when its date section empties (e.g. archiving the last of Today,
+    // the following section moves to the top), the next one in a collapsed section; else the one above.
+    const own = this.buckets.find((bucket) => bucket.conversations.some((c) => c.key === this.selected?.key));
+    const emptied = !own || own.conversations.every((c) => keys.includes(c.key));
+    const next = after(this.navOrder, 1) ?? (emptied ? after(this.buckets.flatMap((bucket) => bucket.conversations), 1) : undefined) ?? after(this.navOrder, -1);
     this.select(next ? next.key : null, !!next && this.readerOpen);
   }
 
@@ -2159,30 +2163,33 @@ export class Store {
     ids.forEach((id) => this.hidden.add(id));
     this.rev++;
     const startedAt = Date.now();
+    const slot = undoable ? this.reserveUndo(label) : undefined;
     try {
       const result = await op(ids) as { failed?: MessageId[]; text?: string; moved?: MessageId[] } | undefined;
       this.viewCache.markDirty();
       if (result?.failed?.length) {
         // Some (or all) didn't move: back in view, and said so. No Undo for a part that didn't happen.
+        slot?.done(null);
         result.failed.forEach((id) => this.hidden.delete(id));
         this.rev++;
         this.toast({ text: result.text || `Couldn't ${verb} ${result.failed.length} of ${ids.length}`, kind: "error" });
         return;
       }
       const n = convs.length;
-      const undo = undoable ? this.pushUndo(label, async () => {
+      slot?.done(async () => {
         if (beforeUndo) await beforeUndo(originals.map((o) => this.recentMoves.get(this.moveKey(o))?.header.id ?? o.id)).catch(() => {});
         // Only what the action moved (Mark as spam leaves your own replies where they are).
         const moved = result?.moved ? new Set(result.moved) : null;
         if (moved) for (const o of originals) if (!moved.has(o.id)) this.hidden.delete(o.id);
         await this.undoMove(moved ? originals.filter((o) => moved.has(o.id)) : originals, startedAt);
-      }) : undefined;
+      });
       this.toast({
         text: n === 1 ? label : `${label} · ${n} conversations`,
         kind: "info",
-        action: undo ? { label: "Undo", run: undo } : undefined,
+        action: slot ? { label: "Undo", run: slot.undo } : undefined,
       });
     } catch (e: any) {
+      slot?.done(null);
       ids.forEach((id) => this.hidden.delete(id));
       this.rev++;
       this.toast({ text: `Couldn't ${verb}: ${e?.message || e}`, kind: "error" });
@@ -2202,10 +2209,14 @@ export class Store {
     let missing = 0;
     for (const o of originals) {
       let id = this.recentMoves.get(this.moveKey(o))?.header.id;
-      // Moved a while ago (no longer remembered): found again by its Message-ID in the same account, not in its old folder.
+      // Moved a while ago (no longer remembered): found again by its Message-ID, not in its old folder — in the
+      // same account first, else anywhere (an archive folder set in another account).
       if (id === undefined && o.folder?.id && o.headerMessageId) {
-        const found = await api.messages.query({ headerMessageId: o.headerMessageId, accountId: o.folder.accountId }).catch(() => null);
-        id = (found?.messages || []).find((m: MessageHeader) => m.folder?.id !== o.folder!.id)?.id;
+        for (const accountId of [o.folder.accountId, undefined]) {
+          const found = await api.messages.query({ headerMessageId: o.headerMessageId, ...(accountId ? { accountId } : {}) }).catch(() => null);
+          id = (found?.messages || []).find((m: MessageHeader) => m.folder?.id !== o.folder!.id)?.id;
+          if (id !== undefined || !accountId) break;
+        }
       }
       if (id === undefined || !o.folder?.id) {
         missing++;
@@ -2464,6 +2475,23 @@ export class Store {
   // ================= undo (Ctrl+Z / ⌘Z, and the toasts' Undo) =================
 
   private undoStack: { label: string; run: () => Promise<void> }[] = [];
+  /**
+   * Take an action's place in the undo order when it starts (⌘Z right after archiving B must undo B, not the
+   * archive before it, even while Thunderbird is still moving B). `done` gives the reverse once the action
+   * worked (an Undo pressed meanwhile waits for it), or null when it didn't (the entry goes).
+   */
+  private reserveUndo(label: string) {
+    let settle!: (reverse: (() => Promise<unknown>) | null) => void;
+    let settled: { reverse: (() => Promise<unknown>) | null } | undefined;
+    const ready = new Promise<(() => Promise<unknown>) | null>((resolve) => (settle = resolve));
+    // Once the action is done, an Undo starts reversing right away (not a tick later).
+    const entry = { label, run: async () => { const reverse = settled ? settled.reverse : await ready; if (reverse) await reverse(); } };
+    this.undoStack = [...this.undoStack.slice(-19), entry];
+    return {
+      undo: () => { if (this.takeUndo(entry)) void entry.run(); },
+      done: (reverse: (() => Promise<unknown>) | null) => { if (!reverse) this.takeUndo(entry); settled ??= { reverse }; settle(reverse); },
+    };
+  }
   /** Remember how to reverse an action; the returned function undoes it (once). */
   private pushUndo(label: string, reverse: () => Promise<unknown>): () => void {
     const entry = { label, run: async () => { await reverse(); } };
@@ -2497,6 +2525,7 @@ export class Store {
     }
     const readOnly = props.flagged === undefined;
     if (!readOnly || !this.patchUnread(before.map(({ h }) => h!.id))) this.rev++;
+    const slot = undoLabel ? this.reserveUndo(undoLabel) : undefined;
     try {
       // Large batches (Mark all read on a category) go 50 at a time: thousands of concurrent updates
       // would occupy Thunderbird's main thread (and its input handling) for seconds.
@@ -2506,8 +2535,9 @@ export class Store {
       }
       for (const { h } of before) mailCache.changed(h!, props);
       if (props.flagged !== undefined) { this.viewCache.markDirty(); }
-      if (undoLabel) this.pushUndo(undoLabel, () => this.restoreFlags(old, props, undoLabel));
+      slot?.done(() => this.restoreFlags(old, props, undoLabel!));
     } catch (e: any) {
+      slot?.done(null);
       for (const o of old) {
         const h = this.get(o.id);
         if (h) {
@@ -2659,7 +2689,11 @@ export class Store {
       this.readerRev++;
       this.refreshAttachmentsSoon();
       const now = Date.now();
-      for (const m of b) this.recentMoves.set(this.moveKey(m), { header: m, at: now });
+      // Keyed by where each came from (Undo looks up the original): an archive folder can be in another account.
+      b.forEach((m, i) => {
+        const source = a[i]?.headerMessageId === m.headerMessageId ? a[i] : a.find((x) => x.headerMessageId === m.headerMessageId) || m;
+        this.recentMoves.set(this.moveKey(source), { header: m, at: now });
+      });
       // prune
       for (const [k, v] of this.recentMoves) if (now - v.at > 120000) this.recentMoves.delete(k);
       let changed = false;

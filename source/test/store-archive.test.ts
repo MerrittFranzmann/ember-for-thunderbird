@@ -147,6 +147,34 @@ describe("archive that stays archived", () => {
     expect(shown(store)).toEqual([8]);
   });
 
+  it("⌘Z right after a second archive undoes that one, even while it's still being moved", async () => {
+    const store = await opened([message(1), message(2)]);
+    await store.archive([store.conversations.find((c) => c.ids.includes(1))!]);
+    let finish!: (value: { failed: never[] }) => void;
+    backend.sparkArchive.archive.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
+    const second = store.archive([store.conversations.find((c) => c.ids.includes(2))!]);
+    await vi.advanceTimersByTimeAsync(0);
+    const undone = store.undo(); // pressed while email 2 is still moving
+    finish({ failed: [] });
+    await second;
+    await vi.advanceTimersByTimeAsync(3000);
+    await undone;
+    expect(shown(store)).toEqual([2]); // email 2 came back; email 1 stays archived
+  });
+
+  it("Undo finds an email archived into another account's folder", async () => {
+    const store = await opened([message(1), message(2)]);
+    const moved = backend.messages.onMoved.addListener.mock.calls.at(-1)![0];
+    await store.archive([store.conversations.find((c) => c.ids.includes(1))!]);
+    // Thunderbird reports the move: the archive folder is in Local Folders, not the email's account.
+    const local = { id: "account1://Archives", accountId: "account1", name: "Archives", path: "/Archives" };
+    await moved({ messages: [message(1)] }, { messages: [message(31, { headerMessageId: "mid-1", folder: local })] });
+    const undone = store.undo();
+    await vi.advanceTimersByTimeAsync(3000);
+    await undone;
+    expect(backend.messages.move).toHaveBeenCalledWith([31], inbox.id);
+  });
+
   it("doesn't fight Undo, or an email the user moves back", async () => {
     const store = await opened([message(1), message(2)]);
     await store.archive([store.conversations.find((c) => c.ids.includes(1))!]);

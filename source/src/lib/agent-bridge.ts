@@ -118,7 +118,9 @@ async function read(params: any) {
 }
 
 async function mark(params: any) {
-  const ids = Array.isArray(params.ids) ? params.ids.map(String).slice(0, 200) : params.id ? [String(params.id)] : [];
+  const given: string[] = Array.isArray(params.ids) ? params.ids.map((id: unknown) => String(id).trim()).filter(Boolean).slice(0, 200) : params.id ? [String(params.id).trim()] : [];
+  // Each email once ("a@x" and "<a@x>" are one email).
+  const ids = [...new Map(given.map((id) => [aiKey({ headerMessageId: id }), id])).values()];
   if (!ids.length) throw new Error("Give ids: the emails to mark (from find_emails).");
   const change: MarkChange = {};
   if (typeof params.needs_reply === "boolean") change.reply = params.needs_reply;
@@ -258,9 +260,10 @@ async function hold(params: any) {
   if (!Number.isFinite(start) || !Number.isFinite(end)) throw new Error("Give start and end as ISO times (with the time zone), e.g. 2026-11-19T13:00:00-05:00.");
   if (!(end > start) || end - start > 12 * 3600000) throw new Error("A hold lasts more than nothing and at most 12 hours.");
   if (start < Date.now() - 3600000 || start > Date.now() + 366 * 86400000) throw new Error("Hold time from now to a year ahead.");
-  const invite = (Array.isArray(params.invite) ? params.invite : []).map((x: any) => typeof x === "string" ? { name: "", email: x.trim() } : { name: String(x?.name || "").trim(), email: String(x?.email || "").trim() })
-    .filter((x: { email: string }) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x.email)).slice(0, 20)
-    .map((x: { name: string; email: string }) => ({ ...x, name: x.name || nameFor(x.email) }));
+  // Names only from the user's own mail, never the agent's: the user confirms who's invited by what they see.
+  const invite = (Array.isArray(params.invite) ? params.invite : []).map((x: any) => String(typeof x === "string" ? x : x?.email || "").trim())
+    .filter((email: string) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)).slice(0, 20)
+    .map((email: string) => ({ email, name: nameFor(email) }));
   const accountId = await calendarFor(params.calendar);
   const notes = String(params.notes || "").trim().slice(0, 4000);
   const created = await api.sparkCalendar.createEvent(accountId, {
@@ -337,6 +340,8 @@ export async function syncAgentBridge() {
       try { await agent.installServer(await (await fetch(api.runtime.getURL("mcp/ember-mcp.mjs"))).text()); }
       catch (error: any) { errorLog.add(`agents: couldn't install the MCP server: ${error?.message || error}`); }
     }
+    // Switched off again while that was written: its stop() found no socket yet, so don't open one now.
+    if (!store.settings.agentAccess) { await agent.stop().catch(() => {}); return null; }
     return agent.start().catch((error: any) => ({ error: error?.message || String(error) }));
   }
   await agent.stop().catch(() => {});

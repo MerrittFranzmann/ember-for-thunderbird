@@ -37,6 +37,27 @@ describe("times in an email", () => {
   });
 });
 
+describe("times: at a range, tonight, New Year, clock changes", () => {
+  it("reads a range after at", () => {
+    expect(one("Saturday at 8-10pm")).toEqual([{ text: "Saturday at 8-10pm", start: t(21, 20), end: t(21, 22) }]);
+    expect(one("Friday at 9:30-10:30pm")).toEqual([{ text: "Friday at 9:30-10:30pm", start: t(20, 21, 30), end: t(20, 22, 30) }]);
+  });
+  it("keeps a time given after tonight", () => {
+    expect(one("Dinner tonight at 8pm?")).toEqual([{ text: "tonight at 8pm", start: t(16, 20), end: t(16, 21) }]);
+    expect(one("Dinner tonight at 8?")).toEqual([{ text: "tonight at 8", start: t(16, 20), end: t(16, 21) }]);
+    expect(one("See you tonight!")).toEqual([{ text: "tonight", start: t(16, 19), end: t(16, 21) }]);
+  });
+  it("reads a late-December date in an early-January email as last month's", () => {
+    const jan3 = new Date(2027, 0, 3, 9);
+    expect(findTimes("We met Dec 30 at 2pm", jan3)[0].start).toBe(new Date(2026, 11, 30, 14).getTime());
+    expect(findTimes("Party Dec 30 at 2pm", new Date(2026, 10, 16))[0].start).toBe(new Date(2026, 11, 30, 14).getTime());
+  });
+  it("ends a run of days at the next midnight, even on the day the clocks change", () => {
+    const [run] = findTimes("Away Oct 30 - Nov 1", new Date(2026, 9, 20), { days: true });
+    expect(run.end).toBe(new Date(2026, 10, 2).getTime());
+  });
+});
+
 describe("quick add", () => {
   it("takes the time and place out of the title", () => {
     expect(quickAdd("Lunch with Priya Thu 1pm at Cafe Rio", MON)).toEqual({ title: "Lunch with Priya", location: "Cafe Rio", start: t(19, 13), end: t(19, 14), allDay: false });

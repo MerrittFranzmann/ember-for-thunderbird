@@ -148,3 +148,21 @@ describe("calendar requests and holds", () => {
     expect(matches(look, "reads")).toBe(true);
   });
 });
+
+describe("agent marks: duplicates and undo", () => {
+  it("names each email once, even given twice or with brackets", () => {
+    const entry = entryFor("mark", { ids: ["a@x", "<a@x>", "a@x"], top: true }, { result: { updated: 1 } }, { agent: "claude-code", now: T });
+    expect(entry?.emails?.map((m) => m.id)).toEqual(["a@x"]);
+    // A log saved before this was fixed loads without the repeat (the page keys chips by id).
+    expect(readLog([{ id: "x", at: T, agent: "a", kind: "mark", emails: [ref("b@x"), ref("b@x")] }])[0].emails).toHaveLength(1);
+  });
+  it("undoes only what that mark changed, keeping later changes", () => {
+    let marks = applyMarks({}, ["a@x"], { top: true }, "agent", 1); // E1: before = none
+    marks = applyMarks(marks, ["a@x"], { reply: true }, "agent", 2); // E2: before = { top }
+    // Undo E1: top goes, E2's needs-reply stays.
+    const afterE1 = restoreMarks(marks, { "a@x": null }, 3, ["top"]);
+    expect(afterE1).toEqual({ "a@x": { reply: true, at: 3, by: "user" } });
+    // Then undo E2: needs-reply goes, top doesn't come back.
+    expect(restoreMarks(afterE1, { "a@x": { top: true } }, 4, ["reply"])).toEqual({});
+  });
+});

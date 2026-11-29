@@ -117,6 +117,23 @@ describe("persistent mail cache", () => {
     cache.register([recent],true); await cache.flush(); expect(cache.all()[0].read).toBe(true);
     cache.close(); const next=create(native,name); await next.init(); expect(next.all()).toHaveLength(1); expect(next.all()[0].read).toBe(true);
   });
+  it("lists a renamed folder's older mail on the next partial pass, not only its last few minutes", async () => {
+    const day = 86400000;
+    let folders = [{ id: "a1://Work" }];
+    const work = header(1, { date: new Date(Date.now() - 3 * day), folder: { id: "a1://Work", accountId: "a1", name: "Work", path: "/Work" } });
+    const projects = { ...work, folder: { id: "a1://Projects", accountId: "a1", name: "Projects", path: "/Projects" } };
+    const native: any = backend([work]);
+    native.accounts = { list: vi.fn(async () => [{ folders }]) };
+    native.folders = { getFolderInfo: vi.fn(async () => ({ totalMessageCount: 1, unreadMessageCount: 0 })) };
+    const cache = create(native); await cache.init();
+    await cache.warm({ inventory: true }); // full: nothing to compare against
+    expect(cache.all().map((h) => h.folder?.id)).toEqual(["a1://Work"]);
+    // Renamed: a folder id never listed before. Thunderbird answers by query (only with a 90-day fromDate here).
+    folders = [{ id: "a1://Projects" }];
+    native.messages.query.mockImplementation(async (q: any) => ({ id: null, messages: q.folderId === "a1://Projects" && q.fromDate < new Date(Date.now() - 2 * day) ? [projects] : [] }));
+    await cache.warm({ inventory: true });
+    expect(cache.all().map((h) => h.folder?.id)).toEqual(["a1://Projects"]);
+  });
   it("keeps mail that arrives while a full inventory runs (it isn't in what the inventory found)", async () => {
     const native = backend(); const cache = create(native); await cache.init();
     const old = header(1, { date: new Date(Date.now() - 86400000) }); cache.register([old]);

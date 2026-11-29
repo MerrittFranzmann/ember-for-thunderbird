@@ -135,20 +135,23 @@ export function groupConversations(msgs: MessageHeader[], o: GroupOptions): Conv
       // prefixes: merge same-subject messages that share a participant (other than me)
       // and are close in time (a conversation, not a recurring subject line).
       const sorted = idxs.slice().sort((a, b) => time[a] - time[b]);
-      const clusters: { root: number; people: Set<string>; last: number }[] = [];
+      // `chained`: the members with References (their reply chain), whoever started the cluster.
+      const clusters: { root: number; people: Set<string>; last: number; chained: number[] }[] = [];
       const WINDOW = 21 * 86400000;
       for (const i of sorted) {
         const ps = participants(msgs[i], o.me);
         const t = time[i];
         const hit = clusters.find((c) => t - c.last < WINDOW &&
-          // Explicit, disjoint reply chains must not be joined by a reused subject.
-          !(meta[i]?.refs?.length && meta[c.root]?.refs?.length && uf.find(i) !== uf.find(c.root)) && ps.some((p) => c.people.has(p)));
+          // Explicit, disjoint reply chains must not be joined by a reused subject (checked against every
+          // chained member: the cluster's first email is usually a starter without References).
+          !(meta[i]?.refs?.length && c.chained.length && !c.chained.some((j) => uf.find(j) === uf.find(i))) && ps.some((p) => c.people.has(p)));
         if (hit) {
           uf.union(hit.root, i);
+          if (meta[i]?.refs?.length) hit.chained.push(i);
           ps.forEach((p) => hit.people.add(p));
           hit.last = Math.max(hit.last, t);
         } else {
-          clusters.push({ root: i, people: new Set(ps), last: t });
+          clusters.push({ root: i, people: new Set(ps), last: t, chained: meta[i]?.refs?.length ? [i] : [] });
         }
       }
     }

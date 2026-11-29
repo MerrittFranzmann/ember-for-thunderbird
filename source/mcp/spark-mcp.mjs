@@ -190,19 +190,24 @@ let client = { name: "unknown", title: "" };
 
 // ---- Ember's socket: one JSON request per line, answers matched by id ----
 let socket = null;
-let buffer = "";
+let connecting = null;
 let seq = 0;
 const waiting = new Map();
 function connect() {
   if (socket && !socket.destroyed) return Promise.resolve(socket);
-  return new Promise((resolve, reject) => {
+  // Calls made in parallel share one connection: each opening its own mixed their replies in one buffer.
+  return (connecting ??= new Promise((resolve, reject) => {
     const next = net.createConnection(SOCKET);
+    let buffer = ""; // this connection's partial line
     next.setEncoding("utf8");
-    next.once("connect", () => { socket = next; resolve(next); });
+    next.once("connect", () => { socket = next; connecting = null; resolve(next); });
     next.once("error", (error) => {
-      if (socket !== next) reject(new Error(error.code === "ENOENT" || error.code === "ECONNREFUSED"
-        ? "Ember isn't accepting agents. In Ember: Settings → Let AI agents use Ember, and keep Ember open (minimized is fine)."
-        : `Couldn't reach Ember: ${error.message}`));
+      if (socket !== next) {
+        connecting = null;
+        reject(new Error(error.code === "ENOENT" || error.code === "ECONNREFUSED"
+          ? "Ember isn't accepting agents. In Ember: Settings → Let AI agents use Ember, and keep Ember open (minimized is fine)."
+          : `Couldn't reach Ember: ${error.message}`));
+      }
     });
     next.on("data", (chunk) => {
       buffer += chunk;
@@ -222,17 +227,22 @@ function connect() {
     });
     next.on("close", () => {
       if (socket === next) socket = null;
-      buffer = "";
-      for (const [id, entry] of waiting) { clearTimeout(entry.timer); entry.reject(new Error("Ember closed the connection (Thunderbird quit or Ember restarted). Try again.")); waiting.delete(id); }
+      // Only the calls sent on this connection lose their answers.
+      for (const [id, entry] of waiting) {
+        if (entry.conn !== next) continue;
+        clearTimeout(entry.timer);
+        entry.reject(new Error("Ember closed the connection (Thunderbird quit or Ember restarted). Try again."));
+        waiting.delete(id);
+      }
     });
-  });
+  }));
 }
 async function spark(method, params) {
   const conn = await connect();
   const id = ++seq;
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => { waiting.delete(id); reject(new Error("Ember didn't answer in time.")); }, 65000);
-    waiting.set(id, { resolve, reject, timer });
+    waiting.set(id, { resolve, reject, timer, conn });
     conn.write(JSON.stringify({ id, method, params }) + "\n");
   });
 }

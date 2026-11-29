@@ -15,9 +15,11 @@
   const entries = $derived(store.agentActivity.filter((e) => matches(e, filter)));
   const sessions = $derived(sessionsOf(entries));
   const days = $derived.by(() => {
-    const out: { day: number; sessions: Session[] }[] = [];
-    for (const s of sessions) { const last = out[out.length - 1]; if (last?.day === s.day) last.sessions.push(s); else out.push({ day: s.day, sessions: [s] }); }
-    return out;
+    // By day, not by run: entries are logged as they finish but dated when they started, so a slow request
+    // begun before midnight can come after one from the next day (two groups with one key broke the page).
+    const out = new Map<number, { day: number; sessions: Session[] }>();
+    for (const s of sessions) { const group = out.get(s.day); if (group) group.sessions.push(s); else out.set(s.day, { day: s.day, sessions: [s] }); }
+    return [...out.values()];
   });
   const review = $derived(store.agentReview);
   const agentIds = $derived([...new Set(store.agentActivity.map((e) => e.agent))]);
@@ -60,7 +62,8 @@
     removed: { label: "Removed", cls: "muted", title: "You removed the hold" },
   };
   const when = (start: number, end: number) => `${new Date(start).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" })} · ${time(start)} – ${time(end)}`;
-  const names = (people: { name: string; email: string }[]) => people.map((p) => p.name || p.email).join(", ");
+  // With the address: the name can come from the agent or from mail, and the invitation goes to the address.
+  const names = (people: { name: string; email: string }[]) => people.map((p) => (p.name ? `${p.name} <${p.email}>` : p.email)).join(", ");
   const kindIcon = (e: ActivityEntry) => (e.error ? "alert" : e.kind === "mark" ? (e.change?.top ? "toTop" : "tag") : KIND_ICON[e.kind] || "bot");
 
   function openEmail(m: EmailRef) { void store.openEmailById(m.id); }
@@ -246,6 +249,7 @@
                           {:else if state}<span class="tag {draftTag[state].cls}" title={draftTag[state].title}>{draftTag[state].label}</span>
                           {:else if holdState}<span class="tag {holdTag[holdState].cls}" title={holdTag[holdState].title}>{holdTag[holdState].label}</span>{/if}
                         </div>
+                        {#if e.reason && e.reason !== s.reason}<div class="note">Why: “{e.reason}”</div>{/if}
                         {#if e.error}<div class="note">{e.error}</div>{/if}
                         {#if e.kind === "mark" && e.change?.note}<div class="note">Note: “{e.change.note}”</div>{/if}
                         {#if e.kind === "draft" && e.preview}<div class="preview">{e.preview}</div>{/if}
